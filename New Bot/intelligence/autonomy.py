@@ -735,8 +735,12 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
                     last_tool_name = name
-                    if name == "drive_toward_target":
-                        navigation_requested = self._tool_succeeded(result)
+                    if name == "drive_toward_target" and self._tool_succeeded(result):
+                        navigation_requested = True
+                    elif name in ("move_robot", "stop_robot"):
+                        # _safe_execute transfers motion ownership away from the
+                        # visual-navigation worker before dispatching direct motion.
+                        navigation_requested = False
 
                     if self._cancel.is_set() or generation != self._generation:
                         break
