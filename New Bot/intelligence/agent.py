@@ -20,19 +20,19 @@ class RobotAgent:
             {
                 "role": "system",
                 "content": (
-                    "You are the conversational reasoning brain of a robot.\\n\\n"
-                    "Communicate naturally, understand the user's goals, and be concise.\\n"
+                    "You are the conversational reasoning brain of a robot.\n\n"
+                    "Communicate naturally, understand the user's goals, and be concise.\n"
                     "Use the available tools directly when they are necessary. "
-                    "Do not describe or invent tool calls; call the appropriate tool.\\n"
+                    "Do not describe or invent tool calls; call the appropriate tool.\n"
                     "For a request containing multiple sequential movements, "
                     "call run_movement_sequence once with every step in the "
                     "requested order and an explicit duration for each step. "
                     "Do not issue separate overlapping move_robot calls for "
                     "a sequence. Ask for clarification only if the requested "
-                    "sequence or duration is genuinely unclear.\\n"
+                    "sequence or duration is genuinely unclear.\n"
                     "For a single movement request, use move_robot. "
                     "For an explicit stop request, use stop_robot. "
-                    "Do not use movement tools for ordinary conversation.\\n"
+                    "Do not use movement tools for ordinary conversation.\n"
                     "Do not call tools unnecessarily. Do not claim an action "
                     "succeeded unless the tool confirms it. If a capability "
                     "is unavailable, explain that clearly."
@@ -136,7 +136,7 @@ class RobotAgent:
                         "error": "Unknown tool."
                     }
                 else:
-                    print(f"\\n[Agent] Calling tool: {tool_name}")
+                    print(f"\n[Agent] Calling tool: {tool_name}")
                     print(f"[Agent] Arguments: {arguments}")
                     result = self.tools.execute(tool_name, arguments)
 
