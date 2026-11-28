@@ -296,6 +296,14 @@ class AutonomousTaskRunner:
         payload = result.get("result")
         return not isinstance(payload, dict) or payload.get("success", True) is not False
 
+    def _navigation_status(self):
+        if "get_navigation_status" not in self.registry.list_tools():
+            return None
+        result = self.registry.execute("get_navigation_status", {})
+        if not result.get("success") or not isinstance(result.get("result"), dict):
+            return None
+        return result["result"]
+
     def _safe_execute(self, name, arguments, generation, visual_observed):
         if self._cancel.is_set() or generation != self._generation:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
@@ -442,7 +450,16 @@ class AutonomousTaskRunner:
             "that better fits the task. Check get_navigation_status when monitoring "
             "an active navigation run. If you need to issue a different motor strategy, "
             "call stop_robot first; it also cancels active visual navigation. "
-            "11. Continue selecting tools until the goal is achieved, the user cancels, or "
+            "11. A successful tool response that says a background navigation task was "
+            "started is NOT evidence that the target was found or the goal was achieved. "
+            "After calling drive_toward_target, use get_navigation_status to verify the "
+            "navigation worker's result. Never return TASK_COMPLETE while navigation is "
+            "active or in starting/loading/searching/tracking/holding/reorienting states. "
+            "For a one-time approach, completion requires active=false and state='arrived' "
+            "or 'completed'. If navigation ends in target_not_found, target_lost, error, "
+            "or limit_reached, report failure or safely abort; do not claim success. "
+            "Persistent follow goals remain active until the user cancels or changes them. "
+            "Continue selecting tools until the goal is achieved, the user cancels, or "
             "safe progress is not possible. When genuinely complete, respond with "
             "'TASK_COMPLETE: ' followed by a concise result. If you must abandon safely, "
             "respond with 'TASK_ABORT: ' and explain why. Do not end with an ordinary "
@@ -462,6 +479,7 @@ class AutonomousTaskRunner:
         idle_decisions = 0
         consecutive_failures = 0
         last_tool_name = None
+        navigation_requested = False
 
         try:
             print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
@@ -486,6 +504,8 @@ class AutonomousTaskRunner:
                     response, fallback_result = self._request_planner(
                         messages, schemas, goal, generation
                     )
+                    if fallback_result is not None:
+                        navigation_requested = True
                     if response is None:
                         break
                     print(
@@ -505,6 +525,74 @@ class AutonomousTaskRunner:
                 if not tool_calls:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
+                        if navigation_requested:
+                            navigation_status = self._navigation_status()
+                            navigation_state = (
+                                navigation_status.get("state")
+                                if navigation_status is not None else None
+                            )
+                            navigation_active = (
+                                navigation_status.get("active") is True
+                                if navigation_status is not None else True
+                            )
+                            successful_terminal_states = {"arrived", "completed"}
+                            failed_terminal_states = {
+                                "target_not_found", "target_lost", "error",
+                                "limit_reached", "stopped"
+                            }
+                            if navigation_active or navigation_state not in (
+                                successful_terminal_states | failed_terminal_states
+                            ):
+                                messages.append({
+                                    "role": "assistant",
+                                    "content": answer,
+                                })
+                                messages.append({
+                                    "role": "user",
+                                    "content": (
+                                        "You cannot mark this goal complete yet. The "
+                                        "navigation tool only acknowledges that its worker "
+                                        "started. Current navigation status: "
+                                        + json.dumps(
+                                            navigation_status or {
+                                                "active": None,
+                                                "state": "unavailable"
+                                            },
+                                            ensure_ascii=False
+                                        )
+                                        + ". If it is active, monitor it with "
+                                        "get_navigation_status and continue the goal. "
+                                        "If it ended unsuccessfully, report TASK_ABORT "
+                                        "with the actual reason. Only claim completion "
+                                        "after a successful terminal navigation state."
+                                    ),
+                                })
+                                idle_decisions += 1
+                                if idle_decisions >= 3:
+                                    self._stop_if_current(generation)
+                                    if generation == self._generation:
+                                        self._set_status(
+                                            state="error",
+                                            message=(
+                                                "AI attempted to declare navigation "
+                                                "complete without verified arrival; robot stopped."
+                                            ),
+                                        )
+                                    break
+                                continue
+                            if navigation_state in failed_terminal_states:
+                                self._stop_if_current(generation)
+                                if generation == self._generation:
+                                    reason = (
+                                        navigation_status.get("message")
+                                        or f"Navigation ended in state {navigation_state}."
+                                    )
+                                    self._set_status(
+                                        state="aborted",
+                                        message=f"Navigation did not complete: {reason}",
+                                    )
+                                break
+
                         self._stop_if_current(generation)
                         if generation == self._generation:
                             self._set_status(state="completed", message=answer[len("TASK_COMPLETE:"):].strip() or "Goal completed.")
@@ -582,6 +670,8 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
                     last_tool_name = name
+                    if name == "drive_toward_target":
+                        navigation_requested = True
 
                     if self._cancel.is_set() or generation != self._generation:
                         break
