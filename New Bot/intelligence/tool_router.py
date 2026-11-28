@@ -36,7 +36,7 @@ class ToolRouter:
             return ("stop_robot", {})
 
         duration_match = re.search(
-            r"\b(?:for|during)\s+(\d+(?:\.\d+)?)\s*"
+            r"\b(?:for|during)?\s*(\d+(?:\.\d+)?)\s*"
             r"(seconds?|secs?|s)\b",
             text
         )
