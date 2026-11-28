@@ -81,8 +81,13 @@ class FlowObjectTracker:
         points = obj["points"]
 
         if points is None or len(points) < 1:
-            obj["lost_frames"] += 1
+            features = self._get_features(gray, obj["box"])
             obj["previous_gray"] = gray
+            if features is not None and len(features) >= self.min_features:
+                obj["points"] = features
+                obj["lost_frames"] = 0
+            else:
+                obj["lost_frames"] += 1
             return None
 
         next_points, status, _ = cv2.calcOpticalFlowPyrLK(
@@ -94,46 +99,82 @@ class FlowObjectTracker:
         )
 
         if next_points is None or status is None:
-            obj["lost_frames"] += 1
+            # Re-seed inside the last known box rather than repeatedly trying
+            # a permanently invalid optical-flow point set.
+            features = self._get_features(gray, obj["box"])
             obj["previous_gray"] = gray
+            if features is not None and len(features) >= self.min_features:
+                obj["points"] = features
+                obj["lost_frames"] = 0
+            else:
+                obj["lost_frames"] += 1
             return None
 
         valid = status.reshape(-1) == 1
-
         old_valid = points.reshape(-1, 2)[valid]
         new_valid = next_points.reshape(-1, 2)[valid]
-
         obj["previous_gray"] = gray
 
         if len(new_valid) < self.min_features:
-            obj["lost_frames"] += 1
-
-            # Attempt to reacquire features in the current box.
             features = self._get_features(gray, obj["box"])
-
             if features is not None and len(features) >= self.min_features:
                 obj["points"] = features
-
+                obj["lost_frames"] = 0
+            else:
+                obj["lost_frames"] += 1
             return None
 
-        movement = np.median(
-            new_valid - old_valid,
-            axis=0
-        )
-
-        dx, dy = movement
+        # Estimate a partial affine transform so the box follows translation
+        # AND apparent scale changes as the robot approaches the target.
+        transform = None
+        inlier_mask = None
+        if len(old_valid) >= self.min_features:
+            try:
+                transform, inlier_mask = cv2.estimateAffinePartial2D(
+                    old_valid,
+                    new_valid,
+                    method=cv2.RANSAC,
+                    ransacReprojThreshold=3.0,
+                    maxIters=1000,
+                    confidence=0.95,
+                    refineIters=10
+                )
+            except cv2.error:
+                transform = None
 
         x1, y1, x2, y2 = obj["box"]
+        if transform is not None:
+            corners = np.array([
+                [x1, y1, 1.0],
+                [x2, y1, 1.0],
+                [x2, y2, 1.0],
+                [x1, y2, 1.0]
+            ], dtype=np.float32)
+            moved = corners @ transform.T
+            new_box = [
+                int(round(float(np.min(moved[:, 0])))),
+                int(round(float(np.min(moved[:, 1])))),
+                int(round(float(np.max(moved[:, 0])))),
+                int(round(float(np.max(moved[:, 1]))))
+            ]
+
+            # Prefer RANSAC inliers for the next update to reduce drift.
+            if inlier_mask is not None:
+                inliers = inlier_mask.reshape(-1).astype(bool)
+                if int(np.count_nonzero(inliers)) >= self.min_features:
+                    new_valid = new_valid[inliers]
+        else:
+            # Robust translation-only fallback when affine fitting is unstable.
+            movement = np.median(new_valid - old_valid, axis=0)
+            dx, dy = movement
+            new_box = [
+                int(round(x1 + dx)),
+                int(round(y1 + dy)),
+                int(round(x2 + dx)),
+                int(round(y2 + dy))
+            ]
 
         height, width = gray.shape
-
-        new_box = [
-            int(round(x1 + dx)),
-            int(round(y1 + dy)),
-            int(round(x2 + dx)),
-            int(round(y2 + dy))
-        ]
-
         new_box[0] = max(0, min(new_box[0], width - 1))
         new_box[1] = max(0, min(new_box[1], height - 1))
         new_box[2] = max(0, min(new_box[2], width))
@@ -145,17 +186,16 @@ class FlowObjectTracker:
 
         obj["box"] = new_box
         obj["lost_frames"] = 0
-
         obj["points"] = new_valid.reshape(-1, 1, 2)
 
         if len(new_valid) < self.max_features // 2:
             extra = self._get_features(gray, new_box)
-
             if extra is not None:
-                obj["points"] = np.concatenate(
+                combined = np.concatenate(
                     [obj["points"], extra],
                     axis=0
-                )[:self.max_features]
+                )
+                obj["points"] = combined[:self.max_features]
 
         return {
             "id": obj["id"],
