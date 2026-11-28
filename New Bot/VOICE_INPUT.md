@@ -18,10 +18,11 @@ continues to work.
 
 5. Install FFmpeg and make sure `ffmpeg` is available on PATH. In a new
    PowerShell window, `ffmpeg -version` should print its version.
-6. Download the Vosk English small model:
-   `vosk-model-small-en-us-0.15` from
-   https://alphacephei.com/vosk/models
-7. Extract the model so this directory exists:
+6. On first launch, the voice listener automatically downloads and extracts
+   `vosk-model-small-en-us-0.15` into `New Bot/models/`. This is a one-time
+   download (roughly 40 MB) and requires internet access. To install manually,
+   download the model from https://alphacephei.com/vosk/models and extract it so
+   this directory exists:
 
    ```
    New Bot/models/vosk-model-small-en-us-0.15/
@@ -44,8 +45,9 @@ Start IP Webcam's server, then launch `Robot_Chat`. Say:
 
 The recognized command is sent through the same `RobotAgent.run()` path as
 typed text. Voice recognition is offline after the model is installed; the
-audio stream stays on your local network. If FFmpeg or the Vosk model is
-missing, voice input disables itself and typed input remains available.
+audio stream stays on your local network. If FFmpeg or the Python `vosk` package is missing, voice input reports the exact
+prerequisite and typed input remains available. If only the model is missing, the
+listener attempts the one-time automatic download.
 
 This first version uses a phrase detector rather than a dedicated low-power
 wake-word engine. It continuously decodes the phone's audio stream, so it
