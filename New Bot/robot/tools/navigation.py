@@ -287,8 +287,8 @@ class NavigationController:
                 status = self.get_status()
                 final_state = status.get("state")
                 if final_state not in (
-                    "arrived", "stopped", "target_lost", "error",
-                    "limit_reached"
+                    "arrived", "stopped", "target_lost", "target_not_found",
+                    "error", "limit_reached"
                 ):
                     final_state = "completed"
                 self._set_status(active=False, state=final_state)
