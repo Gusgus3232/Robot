@@ -8,6 +8,7 @@ from robot.tools.registry import ToolRegistry
 
 from robot.hardware.drive import BleMakeblockDrive
 from robot.tools.movement import MovementTools
+from robot.tools.navigation import register_navigation_tools
 
 from perception.runtime import PerceptionRuntime
 from perception.tools import register_perception_tools
@@ -68,6 +69,7 @@ def build_robot():
         print("\nConnecting to motor controller...")
 
         movement_tools = MovementTools(registry, drive)
+        register_navigation_tools(registry, runtime, movement_tools)
 
         print("Motor controller connected.")
 
@@ -128,6 +130,7 @@ if __name__ == "__main__":
         if "robot" in locals():
             try:
                 robot.agent.tools.execute("stop_autonomous_task", {})
+                robot.agent.tools.execute("stop_navigation", {})
             except Exception as error:
                 print(f"Autonomous task shutdown warning: {error}")
 
