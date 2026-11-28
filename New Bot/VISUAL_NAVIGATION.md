@@ -1,76 +1,69 @@
-# Visual Object Approach and Following
+# AI-Directed Visual Navigation
 
-Visual navigation uses the live IP Webcam stream and the three existing vision
-components. It does not introduce a second motor-control path.
+Visual navigation is an autonomous goal task. The language model, not a
+hard-coded follow/approach controller, chooses how to combine the robot's
+existing perception and movement capabilities.
 
-## Recognition and tracking order
+## Goal execution
 
-1. **RT-DETR + ByteTrack** runs continuously in the background. It is the
-   first-choice detector for common objects such as cups, chairs, cats, and
-   people. Color words such as "red cup" are checked against the detected
-   object's image region.
-2. **FlowObjectTracker** is initialized on the selected object and tracks its
-   visual features between detector updates. This keeps the same physical
-   target selected without running a large recognition model on every frame.
-3. **Florence-2** is loaded lazily and called only when RT-DETR cannot find the
-   requested target, or a later fast reacquisition fails. It is not the
-   per-frame tracker.
+Commands such as:
 
-The fast detector must initialize successfully before navigation is allowed to
-move. If it fails to load, navigation refuses to move rather than operating
-without the fast obstacle-detection path.
+- "Follow the pillow."
+- "Keep that person in view."
+- "Go to the chair."
+- "Find the shoe and move closer."
 
-## Install the vision dependencies
+are handed to the autonomous task runner as natural-language goals. The runner
+keeps the task active and repeatedly asks the AI to observe, evaluate, and
+choose its next tool call until the goal is completed, safely abandoned, or
+cancelled.
 
-From the `New Bot` directory, run:
+The AI can select among these independent capabilities:
 
-```powershell
-python -m pip install -r requirements-vision.txt
-```
+- get_camera_status — camera and detector health
+- describe_scene — Florence-2 scene description
+- inspect_visual_input — open-vocabulary visual search using RT-DETR first
+  and Florence-2 when needed
+- start_object_tracking — acquire a named target and initialize the existing
+  optical-flow tracker
+- get_object_tracking — obtain the latest tracked position and apparent size
+- stop_object_tracking — release a tracking session
+- move_robot — issue a short movement pulse through the shared MotionController
+- stop_robot — stop movement
+- get_motor_status — inspect controller state
 
-RT-DETR weights are downloaded by Ultralytics on first startup if they are not
-already cached. Florence-2 model files are downloaded from Hugging Face only
-when a target requires the fallback. Both are cached for later runs.
+The AI decides whether to track, inspect the scene, reacquire a target, turn to
+search, move toward a target, hold position, or stop. There is no separate
+hard-coded follow_object or navigate_to_object behavior in the active tool
+registry.
 
-## Voice commands
+## Perception and relative distance
 
-- "Hey robot, go to the red cup over there"
-- "Hey robot, approach the chair"
-- "Hey robot, follow the cat"
-- "Hey robot, keep following the person"
-- "Hey robot, stop"
+RT-DETR + ByteTrack remains the preferred detector for common objects.
+Florence-2 is used when the fast detector cannot identify or reacquire the
+requested target. The existing optical-flow tracker can maintain a target
+between detector calls.
 
-Typed commands use the same command parser.
+Visual inspection and tracking report normalized image position and
+apparent_size_ratio (the fraction of the image occupied by the target). This
+is only a rough relative-proximity cue: object dimensions vary, so it is not a
+metric distance measurement. The robot currently has no ultrasonic sensor or
+depth camera.
 
-## Movement ownership and cancellation
+## Movement and safety boundaries
 
-Every visual movement pulse goes through
-`MovementTools.move(linear, angular, duration=0.35)`, which uses the existing
-`MotionController`. Stops go through `MovementTools.stop()`. Visual navigation
-does not access BLE, the drive interface, or firmware directly.
+- Every autonomous movement command is limited to a pulse of at most 0.40
+  seconds. The AI must obtain a fresh visual observation before issuing its
+  next movement command.
+- Autonomous movement is blocked when the camera is unavailable or its latest
+  frame is older than 1.5 seconds.
+- Manual movement and explicit stop commands cancel the active autonomous task
+  before taking control.
+- All movement still passes through MovementTools and the shared
+  MotionController. The autonomous runner does not access BLE or firmware
+  directly.
+- No ultrasonic obstacle protection is active yet. The AI must not claim
+  ultrasonic readings or guaranteed collision avoidance.
 
-Each pulse is time-bounded. The controller automatically stops the pulse while
-the next visual observation is processed. Manual movement, a movement sequence,
-or an explicit stop cancels visual navigation first. A cancelled navigation
-worker is prevented from issuing later commands or stopping a newer manual
-command.
-
-## Behavior and limitations
-
-- **Approach** steers toward the target and stops when its bounding box reaches
-  the configured image-area threshold.
-- **Follow** maintains a visual spacing buffer and continues tracking as the
-  target moves.
-- If tracking is lost, the robot stops while attempting reacquisition. RT-DETR
-  is tried first; Florence-2 is retried only if needed.
-- If the fast detector sees an obstacle in the forward image corridor, the
-  robot stops. It does not attempt speculative obstacle-avoidance turns.
-- Bounding-box size is only a rough proximity cue, not a measured distance.
-  The system has no depth camera, wheel odometry, or mapped free-space model.
-- Object detection and optical flow can fail under occlusion, poor lighting,
-  motion blur, or on objects with few visual features.
-
-Use a clear, open test area, low speed, and a soft/low-risk target. Supervise the
-robot and keep an immediate physical stop available. Do not test near stairs,
-people, pets, glass, fragile objects, or other hazards. This is not a
-safety-rated collision-avoidance system.
+Use a clear, open test area, supervise the robot, and keep an immediate
+physical stop available. This is not a safety-rated navigation system.
