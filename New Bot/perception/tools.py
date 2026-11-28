@@ -70,7 +70,7 @@ class VisualTrackingTools:
         selected = max(
             detections,
             key=lambda item: (
-                item.get("source") == "rtdetr_bytetrack",
+                item.get("source") == "yoloe_bytetrack",
                 float(item.get("confidence", 0.0)),
             ),
         )
@@ -222,7 +222,7 @@ def register_perception_tools(registry, runtime):
     registry.register(
         name="start_object_tracking",
         description=(
-            "Find a named target using the fast detector first and Florence-2 "
+            "Find a named target using the YOLOE first and Florence-2 "
             "when needed, then initialize the existing optical-flow tracker. "
             "Returns a tracking_id and the target's normalized image position "
             "and apparent size. This starts tracking only; it does not move."
