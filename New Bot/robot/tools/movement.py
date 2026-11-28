@@ -112,15 +112,16 @@ class MovementTools:
 
     async def _replace_motion(self, linear, angular, duration, owner):
         current_task = asyncio.current_task()
-        if self._sequence_task is not None and current_task is not self._sequence_task:
-            self._sequence_task.cancel()
-            self._sequence_task = None
         priority = MOTION_PRIORITY.get(owner)
         if priority is None:
             raise ValueError(f"Unknown movement owner: {owner}")
 
         if self._owner is not None and priority < self._priority:
             return False
+
+        if self._sequence_task is not None and current_task is not self._sequence_task:
+            self._sequence_task.cancel()
+            self._sequence_task = None
 
         old_task = self._motion_task
         if old_task is not None and not old_task.done():
@@ -246,12 +247,13 @@ class MovementTools:
         }
 
     async def _stop_motion(self, owner=None, force=False):
+        if not force and owner is not None and self._owner != owner:
+            return False
+
         sequence_task = self._sequence_task
         if sequence_task is not None and sequence_task is not asyncio.current_task():
             sequence_task.cancel()
             self._sequence_task = None
-        if not force and owner is not None and self._owner != owner:
-            return False
 
         old_task = self._motion_task
         if old_task is not None and not old_task.done():
