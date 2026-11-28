@@ -385,11 +385,14 @@ class AutonomousTaskRunner:
             "and then choose the appropriate movement strategy.\n"
             "1. Observe before moving. After every movement, obtain a new visual observation "
             "before issuing another movement command.\n"
-            "2. Prefer the fast detector and existing object tracker when suitable; use "
-            "Florence-backed visual inspection when the fast detector cannot identify or "
-            "reacquire the requested target. Choose tools based on the situation. If "
-            "start_object_tracking fails, do not invent a tracking_id or call "
-            "get_object_tracking with a placeholder; inspect or search again instead.\n"
+            "2. YOLOE + ByteTrack is the only object detector and tracker. Use its "
+            "live detections, bounding boxes, and stable track IDs for target selection "
+            "and reacquisition. There is no secondary vision model or optical-flow "
+            "fallback. If YOLOE does not detect a requested object, do not pretend it "
+            "is visible; search deliberately or explain that it is outside the detector's "
+            "recognized vocabulary. If start_object_tracking fails, do not invent a "
+            "tracking_id or call get_object_tracking with a placeholder; inspect or "
+            "search again instead.\n"
             "3. Use bounding-box position to reason about target direction. Apparent box "
             "size/area is only a rough relative-proximity cue; it is not a metric distance. "
             "Never invent centimeters or other measured distances.\n"
@@ -426,7 +429,7 @@ class AutonomousTaskRunner:
             "whether to move or hold; if it is lost, choose a deliberate search or "
             "reacquisition action. Do not call get_object_tracking more than once in a "
             "row unless you have just moved or the previous result indicated a transition. "
-            "Release optical-flow tracking sessions with stop_object_tracking or "
+            "Release ByteTrack-backed tracking sessions with stop_object_tracking or "
             "stop_all_object_tracking when no longer needed. "
             "10. You have a general-purpose drive_toward_target tool available. Use it "
             "when its closed-loop visual steering is the best way to reach a named "
@@ -561,7 +564,7 @@ class AutonomousTaskRunner:
                         }
                     elif name == "get_object_tracking" and last_tool_name == "get_object_tracking":
                         # A repeated tracker poll adds no new information: the
-                        # optical-flow tracker is already updating continuously.
+                        # ByteTrack is already updating with each YOLOE inference.
                         # Return control to the planner so it chooses an action.
                         result = {
                             "success": False,
