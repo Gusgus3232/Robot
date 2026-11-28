@@ -1,7 +1,9 @@
 # YOLOE perception setup
 
-The live detector is **YOLOE-26s prompt-free instance segmentation**. It replaces
-RT-DETR and is the sole object detector. **ByteTrack provides the live object
+The live detector is **YOLOE-26s text-prompted instance segmentation**. It replaces
+RT-DETR and is the sole object detector. The robot supplies a broad, curated
+vocabulary of everyday objects so detections use the exact prompted category names
+instead of choosing among the prompt-free model's 4,585 tags. **ByteTrack provides the live object
 identities and bounding-box tracking**; there is no optical-flow tracker or
 Florence-2 fallback in the runtime.
 
@@ -52,12 +54,18 @@ Optionally provide a local image to verify actual object detections and masks:
 python yoloe_smoke_test.py --image path\to\test-image.jpg
 ```
 
-The first run downloads the YOLOE checkpoint. The prompt-free checkpoint uses
-its built-in vocabulary and does not require a text encoder or `set_classes()`.
+The first run downloads `yoloe-26s-seg.pt` and initializes the text-prompt encoder.
+YOLOE may install its CLIP tokenizer dependency and download the MobileCLIP2 text
+encoder on that first run. The robot then saves reusable prompt embeddings in
+`%LOCALAPPDATA%/AutonomousRobot/models/robot_everyday_objects.npz`; later launches
+reuse that profile and do not need to rebuild the vocabulary.
 
 ## Runtime tuning
 
 Defaults are 640-pixel inference, confidence 0.18, and FP32 for initial stability.
+The prompted vocabulary is defined by `FastPerception.CLASS_NAMES` in
+`perception/fast_detector.py`; keep categories canonical and avoid adding many
+near-duplicate synonyms because each prompt becomes a separate class.
 Environment overrides:
 
 - `ROBOT_YOLOE_IMAGE_SIZE=640`
