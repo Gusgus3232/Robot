@@ -72,7 +72,10 @@ def build_robot():
         )
 
         def stop_all_motion():
-            navigation.stop()
+            try:
+                navigation.stop()
+            except Exception as error:
+                print(f"[STOP] Navigation cancellation reported: {error}")
             return movement_tools.stop()
 
         registry.tools["stop_robot"]["handler"] = stop_all_motion
