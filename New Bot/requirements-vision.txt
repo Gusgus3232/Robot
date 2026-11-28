@@ -1,6 +1,10 @@
 -r requirements.txt
 
-# Optional visual recognition stack (Florence-2)
+# Fast RT-DETR detection + ByteTrack
+ultralytics
+supervision
+
+# Florence-2 on-demand open-vocabulary fallback
 torch
 torchvision
 transformers>=4.45,<5
