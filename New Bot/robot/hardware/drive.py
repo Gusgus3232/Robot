@@ -165,8 +165,9 @@ class BleMakeblockDrive(DriveInterface):
         await self._send(f"DRIVE {left} {right}")
 
     async def stop(self):
-        if self.is_connected:
-            await self._send("STOP")
+        if not self.is_connected:
+            raise RuntimeError("Cannot send STOP: BLE motor controller is disconnected.")
+        await self._send("STOP")
 
     async def disconnect(self):
         client = self.client
