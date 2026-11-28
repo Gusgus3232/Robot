@@ -502,6 +502,67 @@ class AutonomousTaskRunner:
                         )
                     break
 
+                # Once the closed-loop navigation adapter has accepted a goal,
+                # let it own continuous steering. Do not ask the language model to
+                # declare success prematurely or issue competing motor commands on
+                # every planner cycle. The autonomous task remains alive throughout
+                # persistent follow/hold states and exits only on a terminal result.
+                if navigation_requested:
+                    navigation_status = self._navigation_status()
+                    if navigation_status is None:
+                        self._stop_if_current(generation)
+                        if generation == self._generation:
+                            self._set_status(
+                                state="error",
+                                message="Navigation status became unavailable; robot stopped."
+                            )
+                        break
+
+                    navigation_state = navigation_status.get("state")
+                    if navigation_status.get("active") is True:
+                        self._set_status(
+                            state="acting",
+                            message=(
+                                navigation_status.get("message")
+                                or f"Visual navigation is active ({navigation_state})."
+                            )
+                        )
+                        time.sleep(0.15)
+                        continue
+
+                    if navigation_state in {"arrived", "completed"}:
+                        self._set_status(
+                            state="completed",
+                            message=(
+                                navigation_status.get("message")
+                                or "Visual navigation completed successfully."
+                            )
+                        )
+                        break
+
+                    if navigation_state in {
+                        "target_not_found", "target_lost", "error",
+                        "limit_reached", "stopped"
+                    }:
+                        self._set_status(
+                            state="aborted",
+                            message=(
+                                navigation_status.get("message")
+                                or f"Visual navigation ended in state {navigation_state}."
+                            )
+                        )
+                        break
+
+                    self._set_status(
+                        state="acting",
+                        message=(
+                            "Waiting for visual navigation to report a terminal state "
+                            f"(current state: {navigation_state})."
+                        )
+                    )
+                    time.sleep(0.15)
+                    continue
+
                 self._set_status(state="thinking", message="AI evaluating the latest observations.")
                 try:
                     print(f"[AUTONOMY] Requesting planner decision {self._status.get('decisions', 0) + 1}; tool schemas={len(schemas)}", flush=True)
@@ -509,7 +570,7 @@ class AutonomousTaskRunner:
                         messages, schemas, goal, generation
                     )
                     if fallback_result is not None:
-                        navigation_requested = True
+                        navigation_requested = self._tool_succeeded(fallback_result)
                     if response is None:
                         break
                     print(
@@ -675,7 +736,7 @@ class AutonomousTaskRunner:
                         )
                     last_tool_name = name
                     if name == "drive_toward_target":
-                        navigation_requested = True
+                        navigation_requested = self._tool_succeeded(result)
 
                     if self._cancel.is_set() or generation != self._generation:
                         break
