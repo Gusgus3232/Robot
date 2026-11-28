@@ -7,7 +7,6 @@ import numpy as np
 
 from perception.camera import Camera
 from perception.hybrid import HybridPerception
-from perception.object_tracker import FlowObjectTracker
 
 
 COLOR_RANGES = {
@@ -25,7 +24,7 @@ COLOR_WORDS = set(COLOR_RANGES)
 
 
 class PerceptionRuntime:
-    """Live camera, YOLOE scene perception, on-demand Florence, and flow tracking."""
+    """Live camera and continuous YOLOE + ByteTrack perception."""
 
     def __init__(self, camera_source):
         self.camera = Camera(source=camera_source)
@@ -36,16 +35,11 @@ class PerceptionRuntime:
         self._fast_snapshot_lock = threading.Lock()
         self._fast_snapshot = None
 
-        self._inference_lock = threading.Lock()
         self._tracking_lock = threading.Lock()
-        self._tracking_last_timestamp = {}
-        self._tracking_loop_last_timestamp = 0.0
-        self._tracking_debug_snapshot_lock = threading.Lock()
-        self._tracking_debug_snapshot = None
+        self._tracking_sessions = {}
         self._stop_event = threading.Event()
         self._capture_thread = None
         self._fast_thread = None
-        self._tracking_thread = None
         self._debug_thread = None
         self._debug_enabled = os.environ.get(
             "ROBOT_SHOW_DETECTION_WINDOW", "1"
@@ -56,8 +50,6 @@ class PerceptionRuntime:
         self._error = None
 
         self._hybrid = HybridPerception()
-        self._flow_tracker = FlowObjectTracker()
-        self._tracked_cache = {}
         self._fast_perception = None
         self._fast_ready = threading.Event()
         self._fast_frame_ready = threading.Event()
@@ -90,13 +82,6 @@ class PerceptionRuntime:
         )
         self._fast_thread.start()
 
-        self._tracking_thread = threading.Thread(
-            target=self._tracking_loop,
-            name="robot-optical-flow-tracker",
-            daemon=True
-        )
-        self._tracking_thread.start()
-
         if self._debug_enabled:
             self._debug_thread = threading.Thread(
                 target=self._debug_view_loop,
@@ -109,8 +94,7 @@ class PerceptionRuntime:
         if self._debug_enabled:
             print("[Perception] Bounding-box debug window enabled (press Q to close it).")
         print("[Perception] YOLOE prompt-free segmentation + ByteTrack loading in background.")
-        print("[Perception] Florence-2 remains an on-demand fallback; it is not loaded on the live perception path.")
-        print("[Perception] Optical-flow tracker ready.")
+        print("[Perception] YOLOE + ByteTrack is the sole object detection and tracking system.")
 
     def _capture_loop(self):
         while not self._stop_event.is_set():
@@ -180,17 +164,15 @@ class PerceptionRuntime:
                 time.sleep(0.1)
 
     def _debug_view_loop(self):
-        """Show detector and flow boxes on their own exact source frames."""
-        detector_window = "Robot Vision - Detector"
-        flow_window = "Robot Vision - Optical Flow"
+        """Display the latest YOLOE detections on their exact source frame."""
+        window = "Robot Vision - YOLOE + ByteTrack"
         try:
             while not self._stop_event.is_set():
-                detector_snapshot = self.get_fast_snapshot()
-                if detector_snapshot is not None:
-                    display = detector_snapshot["image"]
+                snapshot = self.get_fast_snapshot()
+                if snapshot is not None:
+                    display = snapshot["image"]
                     height, width = display.shape[:2]
-
-                    for obj in detector_snapshot["objects"]:
+                    for obj in snapshot["objects"]:
                         box = obj.get("box")
                         if not box or len(box) != 4:
                             continue
@@ -200,168 +182,40 @@ class PerceptionRuntime:
                         track_id = obj.get("id", -1)
                         color = (0, 220, 0)
                         cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                        caption = f"{label} #{track_id} {confidence:.2f}"
                         cv2.putText(
-                            display, caption, (x1, max(18, y1 - 7)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
+                            display,
+                            f"{label} #{track_id} {confidence:.2f}",
+                            (x1, max(18, y1 - 7)),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.5,
+                            color,
+                            2,
                             cv2.LINE_AA
                         )
-
-                    age = max(
-                        0.0,
-                        time.monotonic() - detector_snapshot["timestamp"]
-                    )
+                    age = max(0.0, time.monotonic() - snapshot["timestamp"])
                     status = (
-                        f"YOLOE: {len(detector_snapshot['objects'])} objects | "
+                        f"YOLOE + ByteTrack: {len(snapshot['objects'])} objects | "
                         f"Frame age: {age:.2f}s"
                     )
-                    cv2.rectangle(
-                        display, (0, 0), (width, 30), (25, 25, 25), -1
-                    )
+                    cv2.rectangle(display, (0, 0), (width, 30), (25, 25, 25), -1)
                     cv2.putText(
                         display, status, (8, 21),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                         (0, 255, 255), 1, cv2.LINE_AA
                     )
-                    cv2.imshow(detector_window, display)
-
-                with self._tracking_debug_snapshot_lock:
-                    flow_snapshot = self._tracking_debug_snapshot
-                    if flow_snapshot is not None:
-                        flow_snapshot = {
-                            "image": flow_snapshot["image"].copy(),
-                            "timestamp": flow_snapshot["timestamp"],
-                            "objects": [
-                                dict(item)
-                                for item in flow_snapshot["objects"]
-                            ]
-                        }
-
-                if flow_snapshot is not None:
-                    display = flow_snapshot["image"]
-                    height, width = display.shape[:2]
-                    for item in flow_snapshot["objects"]:
-                        box = item.get("box")
-                        if not box or len(box) != 4:
-                            continue
-                        x1, y1, x2, y2 = [int(value) for value in box]
-                        color = (255, 180, 0)
-                        cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                        caption = (
-                            f"FLOW: {item.get('label', 'target')} "
-                            f"[{item.get('source', 'optical_flow')}]"
-                        )
-                        cv2.putText(
-                            display, caption, (x1, max(18, y1 - 7)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
-                            cv2.LINE_AA
-                        )
-
-                    age = max(
-                        0.0,
-                        time.monotonic() - flow_snapshot["timestamp"]
-                    )
-                    cv2.rectangle(
-                        display, (0, 0), (width, 30), (25, 25, 25), -1
-                    )
-                    cv2.putText(
-                        display, f"Optical flow frame age: {age:.2f}s",
-                        (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
-                        (0, 255, 255), 1, cv2.LINE_AA
-                    )
-                    cv2.imshow(flow_window, display)
+                    cv2.imshow(window, display)
 
                 if cv2.waitKey(1) & 0xFF == ord("q"):
-                    print(
-                        "[Perception] Bounding-box debug windows closed by user."
-                    )
+                    print("[Perception] YOLOE debug window closed by user.")
                     break
                 time.sleep(0.01)
         except Exception as error:
-            print(
-                f"[Perception] Bounding-box debug window unavailable: {error}"
-            )
+            print(f"[Perception] Bounding-box debug window unavailable: {error}")
         finally:
-            for window_name in (detector_window, flow_window):
-                try:
-                    cv2.destroyWindow(window_name)
-                except Exception:
-                    pass
-
-    def _tracking_loop(self):
-        """Advance optical flow once for every newly captured camera frame."""
-        while not self._stop_event.is_set():
-            with self._frame_lock:
-                if (
-                    self._frame is None
-                    or self._frame_timestamp <= self._tracking_loop_last_timestamp
-                ):
-                    observation = None
-                else:
-                    observation = {
-                        "image": self._frame.copy(),
-                        "timestamp": self._frame_timestamp
-                    }
-
-            if observation is None:
-                time.sleep(0.002)
-                continue
-
-            timestamp = observation["timestamp"]
-            with self._tracking_lock:
-                object_ids = list(self._tracking_last_timestamp.keys())
-                tracked_items = []
-
-                if object_ids:
-                    try:
-                        updated = self._flow_tracker.update(
-                            observation["image"],
-                            object_ids=object_ids
-                        )
-                    except Exception as error:
-                        # A single OpenCV failure must not permanently kill
-                        # the background tracking worker.
-                        print(
-                            "[Perception] Optical-flow update failed: "
-                            f"{type(error).__name__}: {error}"
-                        )
-                        updated = []
-
-                    updated_by_id = {
-                        item["id"]: item for item in updated
-                    }
-
-                    for object_id in object_ids:
-                        self._tracking_last_timestamp[object_id] = timestamp
-                        tracked = updated_by_id.get(object_id)
-                        if tracked is None:
-                            self._tracked_cache[object_id] = None
-                            continue
-
-                        previous = self._tracked_cache.get(object_id) or {}
-                        result = {
-                            **previous,
-                            **tracked,
-                            "confidence": previous.get("confidence", 0.0),
-                            "source": tracked.get(
-                                "source", "optical_flow"
-                            ),
-                            "tracking": True,
-                            "_frame_timestamp": timestamp
-                        }
-                        result.pop("_tracking_frame", None)
-                        self._tracked_cache[object_id] = result
-                        tracked_items.append(dict(result))
-
-            self._tracking_loop_last_timestamp = timestamp
-            with self._tracking_debug_snapshot_lock:
-                self._tracking_debug_snapshot = {
-                    "image": observation["image"],
-                    "timestamp": timestamp,
-                    "objects": tracked_items
-                }
-
-            time.sleep(0.001)
+            try:
+                cv2.destroyWindow(window)
+            except Exception:
+                pass
 
     def get_latest_frame(self):
         with self._frame_lock:
@@ -441,8 +295,7 @@ class PerceptionRuntime:
             "fast_inference_seconds": self._fast_inference_time,
             "fast_inference_fps": self._fast_fps,
             "fast_objects": len(self.get_fast_objects()),
-            "florence_loaded": self._hybrid.florence_system is not None,
-            "flow_tracked_objects": len(self._flow_tracker.objects)
+            "active_tracking_sessions": len(self._tracking_sessions)
         }
 
     @staticmethod
@@ -525,298 +378,181 @@ class PerceptionRuntime:
 
         return True
 
-    def reanchor_tracking_from_fast(self, tracking_id, query, reference_box):
-        """Reinitialize optical flow from a fresh YOLOE detection near its last box.
+    def find_target(self, query):
+        """Find matching objects in the latest YOLOE + ByteTrack snapshot."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("A target description is required.")
 
-        This uses the already-running detector snapshot, so it does not launch
-        another model or wait for Florence.
-        """
+        if not self._fast_ready.is_set() and not self._fast_ready.wait(timeout=30.0):
+            return []
+        if self._fast_error is not None:
+            return []
+        if not self._fast_frame_ready.wait(timeout=5.0):
+            return []
+
+        snapshot = self.get_fast_snapshot()
+        if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
+            return []
+
+        matches = [
+            dict(obj)
+            for obj in snapshot["objects"]
+            if self._matches_query(obj, query, snapshot["image"])
+        ]
+        for obj in matches:
+            obj["source"] = "yoloe_bytetrack"
+            obj["_tracking_frame"] = snapshot["image"]
+            obj["_frame_timestamp"] = snapshot["timestamp"]
+        if matches:
+            print(
+                f"[Perception] YOLOE + ByteTrack found {len(matches)} "
+                f"match(es) for '{query}'."
+            )
+        return matches
+
+    @staticmethod
+    def _box_iou(first, second):
+        ax1, ay1, ax2, ay2 = [float(value) for value in first]
+        bx1, by1, bx2, by2 = [float(value) for value in second]
+        intersection = (
+            max(0.0, min(ax2, bx2) - max(ax1, bx1))
+            * max(0.0, min(ay2, by2) - max(ay1, by1))
+        )
+        area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+        union = area_a + area_b - intersection
+        return intersection / union if union > 0 else 0.0
+
+    def start_tracking(self, target):
+        """Create a logical tracking session backed directly by ByteTrack IDs."""
+        tracking_id = target.get("_tracking_id", target.get("id"))
+        detector_id = target.get("id")
+        box = target.get("box")
+        if tracking_id is None or detector_id is None or not box:
+            return False
+
+        query = str(target.get("_tracking_query") or target.get("label", "")).strip()
+        with self._tracking_lock:
+            self._tracking_sessions[tracking_id] = {
+                "query": query,
+                "label": target.get("label", query or "target"),
+                "detector_id": detector_id,
+                "box": list(box),
+                "last_timestamp": float(target.get("_frame_timestamp") or 0.0),
+            }
+        return True
+
+    def get_tracked_target(self, tracking_id):
+        """Return the newest YOLOE detection associated with this target session."""
         snapshot = self.get_fast_snapshot()
         if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
             return None
 
-        frame = snapshot["image"]
-        try:
-            rx1, ry1, rx2, ry2 = [float(v) for v in reference_box]
-        except (TypeError, ValueError):
-            return None
-
-        ref_width = max(1.0, rx2 - rx1)
-        ref_height = max(1.0, ry2 - ry1)
-        ref_cx = (rx1 + rx2) / 2.0
-        ref_cy = (ry1 + ry2) / 2.0
-        diagonal = (ref_width ** 2 + ref_height ** 2) ** 0.5
-
-        candidates = []
-        for obj in snapshot["objects"]:
-            if not self._matches_query(obj, query, frame):
-                continue
-            try:
-                x1, y1, x2, y2 = [float(v) for v in obj["box"]]
-            except (KeyError, TypeError, ValueError):
-                continue
-            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-            distance = ((cx - ref_cx) ** 2 + (cy - ref_cy) ** 2) ** 0.5
-
-            intersection = (
-                max(0.0, min(rx2, x2) - max(rx1, x1))
-                * max(0.0, min(ry2, y2) - max(ry1, y1))
-            )
-            area_a = ref_width * ref_height
-            area_b = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-            union = area_a + area_b - intersection
-            overlap = intersection / union if union > 0 else 0.0
-
-            if overlap < 0.02 and distance > max(70.0, diagonal * 0.85):
-                continue
-
-            candidate = dict(obj)
-            candidate.update({
-                "_tracking_id": tracking_id,
-                "_tracking_frame": frame,
-                "_frame_timestamp": snapshot["timestamp"],
-                "source": "yoloe_bytetrack"
-            })
-            candidates.append((overlap, -distance, candidate))
-
-        if not candidates:
-            return None
-
-        candidate = max(candidates, key=lambda item: (item[0], item[1]))[2]
-        return candidate if self.start_tracking(candidate) else None
-
-    def find_target(self, query, allow_florence=True, florence_timeout=120.0):
-        """
-        Acquire a target from one coherent observation.
-
-        YOLOE/ByteTrack is always preferred. Florence-2 is called only when
-        the fast detector has no matching target. Every returned detection
-        carries the exact image used to produce its bounding box so the
-        dedicated tracker can initialize against that same image.
-        """
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("A target description is required.")
-
-        if not self._fast_ready.is_set():
-            self._fast_ready.wait(timeout=30.0)
-        if self._fast_ready.is_set() and self._fast_error is None:
-            self._fast_frame_ready.wait(timeout=5.0)
-
-        snapshot = self.get_fast_snapshot()
-        now = time.monotonic()
-        fast_matches = []
-
-        if (
-            snapshot is not None
-            and now - snapshot["timestamp"] <= 3.0
-        ):
-            frame = snapshot["image"]
-            fast_matches = [
-                dict(obj)
-                for obj in snapshot["objects"]
-                if self._matches_query(obj, query, frame)
-            ]
-
-        if fast_matches:
-            for obj in fast_matches:
-                obj["source"] = "yoloe_bytetrack"
-                obj["_tracking_frame"] = snapshot["image"]
-                obj["_frame_timestamp"] = snapshot["timestamp"]
-            print(
-                f"[Perception] Fast model found {len(fast_matches)} "
-                f"match(es) for '{query}'."
-            )
-            return fast_matches
-
-        if not allow_florence:
-            return []
-
-        # Florence uses a fresh camera frame, and its detections retain that
-        # frame for exact tracker initialization after inference completes.
-        observation = self.get_observation()
-        if observation is None:
-            raise RuntimeError("No camera frame is available.")
-        frame = observation["image"]
-        frame_timestamp = observation["timestamp"]
-
-        print(
-            f"[Perception] Fast model found no fresh match for '{query}'; "
-            "invoking Florence-2 fallback."
-        )
-        with self._inference_lock:
-            future = self._hybrid.request_florence(frame, query)
-            result = future.result(timeout=florence_timeout)
-
-        detections = []
-        for detection in result.get("detections", []):
-            object_id = self._hybrid.world.register_discovered(detection)
-            detections.append({
-                **detection,
-                "id": object_id,
-                "source": "florence2",
-                "_tracking_frame": frame,
-                "_frame_timestamp": frame_timestamp
-            })
-
-        print(
-            f"[Perception] Florence fallback returned {len(detections)} "
-            "match(es)."
-        )
-        return detections
-
-    def request_tracking_correction(self, query, box, expansion=2.5):
-        """
-        Run a non-blocking Florence check in an expanded crop around the
-        predicted target. The returned metadata maps crop boxes back to the
-        exact full camera frame used for this inference.
-        """
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("A target description is required.")
-
-        observation = self.get_observation()
-        if observation is None:
-            return None
-
-        frame = observation["image"]
-        height, width = frame.shape[:2]
-        try:
-            x1, y1, x2, y2 = [float(value) for value in box]
-        except (TypeError, ValueError):
-            return None
-
-        box_width = max(1.0, x2 - x1)
-        box_height = max(1.0, y2 - y1)
-        center_x = (x1 + x2) / 2.0
-        center_y = (y1 + y2) / 2.0
-        crop_width = max(160.0, box_width * float(expansion))
-        crop_height = max(160.0, box_height * float(expansion))
-
-        left = max(0, int(center_x - crop_width / 2.0))
-        top = max(0, int(center_y - crop_height / 2.0))
-        right = min(width, int(center_x + crop_width / 2.0))
-        bottom = min(height, int(center_y + crop_height / 2.0))
-
-        # A crop that covers nearly the whole image provides no speed benefit.
-        if (
-            (right - left) * (bottom - top)
-            >= 0.80 * width * height
-        ):
-            left, top, right, bottom = 0, 0, width, height
-
-        crop = frame[top:bottom, left:right].copy()
-        if crop.size == 0:
-            return None
-
-        return {
-            "future": self._hybrid.request_florence(crop, query.strip()),
-            "frame": frame,
-            "timestamp": observation["timestamp"],
-            "offset": (left, top),
-            "reference_box": [x1, y1, x2, y2],
-            "crop_size": (right - left, bottom - top)
-        }
-
-    def start_tracking(self, target):
-        """Initialize the dedicated optical-flow tracker on the detection frame."""
-        object_id = target.get("_tracking_id", target.get("id"))
-        if object_id is None:
-            return False
-
-        frame = target.get("_tracking_frame")
-        frame_timestamp = target.get("_frame_timestamp")
-        if frame is None:
-            observation = self.get_observation()
-            if observation is None:
-                return False
-            frame = observation["image"]
-            frame_timestamp = observation["timestamp"]
-
         with self._tracking_lock:
-            self._flow_tracker.remove_object(object_id)
-            started = self._flow_tracker.add_object(
-                frame,
-                object_id,
-                target.get("label", "target"),
-                target.get("box", [])
-            )
-            if started:
-                self._tracking_last_timestamp[object_id] = (
-                    float(frame_timestamp or time.monotonic())
-                )
-                self._tracked_cache[object_id] = {
-                    key: value for key, value in target.items()
-                    if key != "_tracking_frame"
-                }
-            else:
-                self._tracking_last_timestamp.pop(object_id, None)
-                self._tracked_cache.pop(object_id, None)
-            return started
-
-    def get_tracked_target(self, object_id):
-        """Return the latest result produced by the per-frame tracking worker."""
-        with self._tracking_lock:
-            tracked = self._tracked_cache.get(object_id)
-            if tracked is None:
+            session = self._tracking_sessions.get(tracking_id)
+            if session is None:
                 return None
-            return dict(tracked)
+            session = dict(session)
 
-    def stop_tracking(self, object_id):
+        frame = snapshot["image"]
+        objects = [
+            obj for obj in snapshot["objects"]
+            if self._matches_query(obj, session["query"], frame)
+        ]
+        if not objects:
+            return None
+
+        selected = next(
+            (obj for obj in objects if obj.get("id") == session["detector_id"]),
+            None
+        )
+        if selected is None:
+            rx1, ry1, rx2, ry2 = [float(value) for value in session["box"]]
+            ref_width = max(1.0, rx2 - rx1)
+            ref_height = max(1.0, ry2 - ry1)
+            ref_cx, ref_cy = (rx1 + rx2) / 2.0, (ry1 + ry2) / 2.0
+            diagonal = (ref_width ** 2 + ref_height ** 2) ** 0.5
+            ranked = []
+            for candidate in objects:
+                box = candidate.get("box")
+                if not box or len(box) != 4:
+                    continue
+                x1, y1, x2, y2 = [float(value) for value in box]
+                cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+                distance = ((cx - ref_cx) ** 2 + (cy - ref_cy) ** 2) ** 0.5
+                overlap = self._box_iou(session["box"], box)
+                if overlap < 0.02 and distance > max(70.0, diagonal * 0.85):
+                    continue
+                ranked.append((overlap, -distance, candidate))
+            if not ranked:
+                return None
+            selected = max(ranked, key=lambda item: (item[0], item[1]))[2]
+
+        result = dict(selected)
+        result.update({
+            "source": "yoloe_bytetrack",
+            "_tracking_frame": frame,
+            "_frame_timestamp": snapshot["timestamp"],
+            "tracking": True,
+        })
         with self._tracking_lock:
-            self._flow_tracker.remove_object(object_id)
-            self._tracked_cache.pop(object_id, None)
-            self._tracking_last_timestamp.pop(object_id, None)
+            current = self._tracking_sessions.get(tracking_id)
+            if current is not None:
+                current["detector_id"] = selected.get("id")
+                current["box"] = list(selected.get("box", current["box"]))
+                current["last_timestamp"] = snapshot["timestamp"]
+        return result
 
-        with self._tracking_debug_snapshot_lock:
-            if self._tracking_debug_snapshot is not None:
-                self._tracking_debug_snapshot["objects"] = [
-                    item for item in self._tracking_debug_snapshot["objects"]
-                    if item.get("id") != object_id
-                ]
-
-    def _get_florence(self):
-        with self._hybrid.florence_lock:
-            if self._hybrid.florence_system is None:
-                from perception.system import PerceptionSystem
-                print("[Perception] Initializing Florence-2 on demand...")
-                self._hybrid.florence_system = PerceptionSystem()
-        return self._hybrid.florence_system
+    def stop_tracking(self, tracking_id):
+        with self._tracking_lock:
+            return self._tracking_sessions.pop(tracking_id, None) is not None
 
     def describe_scene(self):
-        observation = self.get_observation()
-        if observation is None:
-            raise RuntimeError("No camera frame is available.")
+        """Summarize currently detected objects without invoking another model."""
+        snapshot = self.get_fast_snapshot()
+        if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
+            raise RuntimeError("No fresh YOLOE observation is available.")
 
-        with self._inference_lock:
-            perception = self._get_florence()
-            caption = perception.describe(observation["image"])
-
+        counts = {}
+        for obj in snapshot["objects"]:
+            label = str(obj.get("label", "object"))
+            counts[label] = counts.get(label, 0) + 1
+        if counts:
+            summary = ", ".join(
+                f"{count} {label}{'s' if count != 1 else ''}"
+                for label, count in sorted(counts.items())
+            )
+            caption = f"YOLOE currently detects: {summary}."
+        else:
+            caption = "YOLOE currently detects no recognized objects."
         return {
             "caption": caption,
-            "timestamp": observation["timestamp"]
+            "objects": [dict(obj) for obj in snapshot["objects"]],
+            "timestamp": snapshot["timestamp"],
+            "model": "YOLOE + ByteTrack",
         }
 
     def inspect_visual_input(self, instruction):
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("A visual instruction is required.")
 
-        observation = self.get_observation()
-        if observation is None:
-            raise RuntimeError("No camera frame is available.")
+        snapshot = self.get_fast_snapshot()
+        if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
+            raise RuntimeError("No fresh YOLOE observation is available.")
 
-        detections = self.find_target(instruction, allow_florence=True)
-        used_florence = any(
-            detection.get("source") == "florence2"
-            for detection in detections
-        )
-        described_detections = []
+        frame = snapshot["image"]
+        height, width = frame.shape[:2]
+        detections = [
+            obj for obj in snapshot["objects"]
+            if self._matches_query(obj, instruction, frame)
+        ]
+        described = []
         for detection in detections:
-            frame = detection.get("_tracking_frame", observation["image"])
-            height, width = frame.shape[:2]
             x1, y1, x2, y2 = detection.get("box", [0, 0, 0, 0])
-            box_width = max(0.0, float(x2) - float(x1))
-            box_height = max(0.0, float(y2) - float(y1))
             area_ratio = (
-                box_width * box_height / float(max(1, width * height))
+                max(0.0, float(x2) - float(x1))
+                * max(0.0, float(y2) - float(y1))
+                / float(max(1, width * height))
             )
             if area_ratio >= 0.35:
                 proximity = "very large in frame; likely relatively close"
@@ -826,42 +562,40 @@ class PerceptionRuntime:
                 proximity = "moderate apparent size"
             else:
                 proximity = "small in frame; possibly farther away"
-            described_detections.append({
+            described.append({
                 "label": detection.get("label", "unknown"),
                 "confidence": detection.get("confidence", 0.0),
                 "box": detection.get("box", []),
+                "track_id": detection.get("id"),
                 "center": [
                     ((float(x1) + float(x2)) / 2.0) / width,
                     ((float(y1) + float(y2)) / 2.0) / height,
                 ],
                 "normalized_box": [
-                    float(x1) / width,
-                    float(y1) / height,
-                    float(x2) / width,
-                    float(y2) / height,
+                    float(x1) / width, float(y1) / height,
+                    float(x2) / width, float(y2) / height,
                 ],
                 "apparent_size_ratio": round(area_ratio, 4),
                 "relative_proximity_hint": proximity,
                 "frame_size": {"width": width, "height": height},
-                "source": detection.get("source", "yoloe_bytetrack")
+                "source": "yoloe_bytetrack",
             })
         return {
             "instruction": instruction,
-            "detections": described_detections,
-            "timestamp": observation["timestamp"],
-            "model": "Florence-2 fallback" if used_florence else "YOLOE + ByteTrack",
+            "detections": described,
+            "timestamp": snapshot["timestamp"],
+            "model": "YOLOE + ByteTrack",
             "distance_note": (
                 "Apparent size is only a rough relative-proximity cue. "
                 "It is not metric depth or a measured physical distance."
-            )
+            ),
         }
 
     def stop(self):
         if not self._running and not self._connected:
             self._stop_event.set()
-            for thread in (self._tracking_thread, self._debug_thread):
-                if thread is not None:
-                    thread.join(timeout=5.0)
+            if self._debug_thread is not None:
+                self._debug_thread.join(timeout=5.0)
             self._hybrid.close()
             return
 
@@ -870,7 +604,6 @@ class PerceptionRuntime:
         for thread in (
             self._capture_thread,
             self._fast_thread,
-            self._tracking_thread,
             self._debug_thread
         ):
             if thread is not None:
