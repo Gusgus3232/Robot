@@ -2,6 +2,7 @@ import asyncio
 import unittest
 
 from robot.core.motion import MotionController
+from robot.hardware.drive import BleMakeblockDrive
 
 
 class FakeDrive:
@@ -100,6 +101,19 @@ class MotionControllerTests(unittest.IsolatedAsyncioTestCase):
         )
         status = await self.controller.get_status()
         self.assertEqual(status["movement_owner"], "manual")
+
+ 
+class DifferentialDriveMixingTests(unittest.TestCase):
+    def test_forward_and_reverse_drive_both_wheels(self):
+        self.assertEqual(BleMakeblockDrive.mix(1.0, 0.0), (200, 200))
+        self.assertEqual(BleMakeblockDrive.mix(-1.0, 0.0), (-200, -200))
+
+    def test_turn_in_place_uses_opposite_wheel_commands(self):
+        self.assertEqual(BleMakeblockDrive.mix(0.0, 1.0), (-200, 200))
+        self.assertEqual(BleMakeblockDrive.mix(0.0, -1.0), (200, -200))
+
+    def test_curved_drive_preserves_ratio(self):
+        self.assertEqual(BleMakeblockDrive.mix(1.0, 0.5), (67, 200))
 
 
 if __name__ == "__main__":
