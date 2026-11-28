@@ -68,7 +68,7 @@ def build_robot():
             movement=movement_tools,
             close_area=0.12,
             center_tolerance=0.15,
-            max_steps=25
+            max_steps=None
         )
 
         registry.register(
