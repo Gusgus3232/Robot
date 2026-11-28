@@ -631,6 +631,9 @@ class PerceptionRuntime:
 
     def stop(self):
         if not self._running and not self._connected:
+            self._stop_event.set()
+            if self._debug_thread is not None:
+                self._debug_thread.join(timeout=5.0)
             self._hybrid.close()
             return
 
