@@ -234,7 +234,8 @@ class NavigationController:
             target=target,
             state="starting",
             message=f"Starting {behavior} for {target}.",
-            perception_source=None
+            perception_source=None,
+            target_id=None
         )
         self._worker = threading.Thread(
             target=self._navigation_worker,
@@ -262,6 +263,9 @@ class NavigationController:
             # sequence after the user has cancelled/replaced visual navigation.
             self._stop_motion(force=True, generation=generation)
             if generation == self._generation:
+                target_id = self.get_status().get("target_id")
+                if target_id is not None:
+                    self.perception.stop_tracking(target_id)
                 self._active.clear()
                 status = self.get_status()
                 final_state = status.get("state")
@@ -456,7 +460,10 @@ class NavigationController:
         self._generation += 1
         self._cancel.set()
         generation = self._generation
+        target_id = self.get_status().get("target_id")
         self._stop_motion(force=True, generation=generation)
+        if target_id is not None:
+            self.perception.stop_tracking(target_id)
         self._active.clear()
         self._set_status(
             active=False,
