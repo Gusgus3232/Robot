@@ -83,6 +83,7 @@ def build_robot():
             name="navigate_to_object",
             description=(
                 "Goal-directed visual navigation. Use this when the user "
+                "asks the robot to drive to, approach, or reach a visible "
                 "object or person. Examples: drive to the books, go to the "
                 "shoe, approach the chair. Navigation uses RT-DETR/ByteTrack "
                 "for primary detection, the dedicated optical-flow tracker "
