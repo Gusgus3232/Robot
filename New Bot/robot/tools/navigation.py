@@ -498,11 +498,17 @@ class NavigationController:
             if semantic_check is not None and semantic_check["future"].done():
                 try:
                     result = semantic_check["future"].result()
-                    predicted_box = (
-                        tracked.get("box") if tracked is not None
-                        else target_object.get("box")
-                    )
+                    # Compare against the exact box used to place the
+                    # Florence crop, not the newer box at inference completion.
+                    predicted_box = semantic_check["reference_box"]
                     offset_x, offset_y = semantic_check["offset"]
+                    detections = result.get("detections", [])
+                    crop_width, crop_height = semantic_check["crop_size"]
+                    frame_height, frame_width = semantic_check["frame"].shape[:2]
+                    wide_search = (
+                        crop_width * crop_height
+                        >= 0.80 * frame_width * frame_height
+                    )
                     candidates = []
                     for detection in result.get("detections", []):
                         local_box = detection.get("box")
@@ -530,15 +536,62 @@ class NavigationController:
                                 + (predicted_box[3] - predicted_box[1]) ** 2
                             ) ** 0.5
                         )
-                        if overlap >= 0.02 or center_distance <= max(
-                            60.0, old_diagonal * 0.75
+                        if (
+                            overlap >= 0.02
+                            or center_distance <= max(60.0, old_diagonal * 0.75)
+                            or (wide_search and len(detections) == 1)
                         ):
                             candidates.append((overlap, -center_distance, detection, full_box))
 
                     if candidates:
-                        _, _, detection, full_box = max(
+                        _, _, detection, detected_box = max(
                             candidates, key=lambda item: (item[0], item[1])
                         )
+                        # The Florence result belongs to the older request
+                        # frame. Carry its corrected geometry forward using
+                        # the flow displacement/scale since that frame, then
+                        # initialize on the current camera frame.
+                        current_observation = self.perception.get_observation()
+                        current_box = (
+                            tracked.get("box") if tracked is not None
+                            else target_object.get("box")
+                        )
+                        if current_observation is None or not current_box:
+                            current_observation = None
+                            semantic_expansion = 8.0
+                            semantic_check = None
+                            next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
+                            continue
+
+                        ref_width = max(1.0, predicted_box[2] - predicted_box[0])
+                        ref_height = max(1.0, predicted_box[3] - predicted_box[1])
+                        current_width = max(1.0, current_box[2] - current_box[0])
+                        current_height = max(1.0, current_box[3] - current_box[1])
+                        scale_x = max(0.5, min(2.0, current_width / ref_width))
+                        scale_y = max(0.5, min(2.0, current_height / ref_height))
+                        ref_cx = (predicted_box[0] + predicted_box[2]) / 2.0
+                        ref_cy = (predicted_box[1] + predicted_box[3]) / 2.0
+                        current_cx = (current_box[0] + current_box[2]) / 2.0
+                        current_cy = (current_box[1] + current_box[3]) / 2.0
+                        detected_cx = (detected_box[0] + detected_box[2]) / 2.0
+                        detected_cy = (detected_box[1] + detected_box[3]) / 2.0
+                        corrected_width = (
+                            detected_box[2] - detected_box[0]
+                        ) * scale_x
+                        corrected_height = (
+                            detected_box[3] - detected_box[1]
+                        ) * scale_y
+                        corrected_cx = detected_cx + current_cx - ref_cx
+                        corrected_cy = detected_cy + current_cy - ref_cy
+                        current_height_px, current_width_px = (
+                            current_observation["image"].shape[:2]
+                        )
+                        full_box = [
+                            max(0, int(round(corrected_cx - corrected_width / 2.0))),
+                            max(0, int(round(corrected_cy - corrected_height / 2.0))),
+                            min(current_width_px, int(round(corrected_cx + corrected_width / 2.0))),
+                            min(current_height_px, int(round(corrected_cy + corrected_height / 2.0)))
+                        ]
                         correction = {
                             **detection,
                             "box": full_box,
@@ -549,8 +602,8 @@ class NavigationController:
                             "source": "florence2_reanchor",
                             "_tracking_id": target_id,
                             "_detector_id": None,
-                            "_tracking_frame": semantic_check["frame"],
-                            "_frame_timestamp": semantic_check["timestamp"]
+                            "_tracking_frame": current_observation["image"],
+                            "_frame_timestamp": current_observation["timestamp"]
                         }
                         if self.perception.start_tracking(correction):
                             target_object = correction
