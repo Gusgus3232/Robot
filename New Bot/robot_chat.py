@@ -75,8 +75,8 @@ def build_robot():
             perception=runtime,
             movement=movement_tools,
             close_area=0.12,
-            center_tolerance=0.15,
-            max_steps=25
+            follow_area=0.08,
+            center_tolerance=0.15
         )
 
         registry.register(
@@ -107,6 +107,44 @@ def build_robot():
                 "required": ["target"]
             },
             handler=navigation.navigate
+        )
+
+        def follow_object(target):
+            return navigation.navigate(target, behavior="follow")
+
+        registry.register(
+            name="follow_object",
+            description=(
+                "Continuously follow a visible object or animal while maintaining "
+                "a visual distance buffer. Use for requests such as 'follow the cat' "
+                "or 'keep following that person'. Tracking loss or a detected "
+                "forward obstacle causes the robot to stop. Say stop to cancel."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "The object or animal to follow."
+                    }
+                },
+                "required": ["target"]
+            },
+            handler=follow_object
+        )
+
+        registry.register(
+            name="stop_navigation",
+            description="Cancel the active visual approach or follow task and stop the motors.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=navigation.stop
+        )
+
+        registry.register(
+            name="get_navigation_status",
+            description="Get the current visual navigation behavior, target, and tracking state.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=navigation.get_status
         )
 
         provider = OllamaProvider(model="llama3.1:latest")
