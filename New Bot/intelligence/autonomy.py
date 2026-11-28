@@ -177,6 +177,13 @@ class AutonomousTaskRunner:
                 arguments = None
         return name, arguments
 
+    @staticmethod
+    def _tool_succeeded(result):
+        if not result.get("success"):
+            return False
+        payload = result.get("result")
+        return not isinstance(payload, dict) or payload.get("success", True) is not False
+
     def _safe_execute(self, name, arguments, generation, visual_observed):
         if self._cancel.is_set() or generation != self._generation:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
@@ -222,7 +229,7 @@ class AutonomousTaskRunner:
             return result, False
 
         result = self.registry.execute(name, arguments)
-        if name in self.VISUAL_TOOLS and result.get("success"):
+        if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
             visual_observed = True
         return result, visual_observed
 
@@ -333,10 +340,11 @@ class AutonomousTaskRunner:
                     continue
 
                 idle_decisions = 0
-                if len(tool_calls) > self.MAX_TOOL_CALLS_PER_DECISION:
+                too_many_tool_calls = len(tool_calls) > self.MAX_TOOL_CALLS_PER_DECISION
+                if too_many_tool_calls:
                     tool_calls = tool_calls[:self.MAX_TOOL_CALLS_PER_DECISION]
 
-                raw_message = response.get("raw", {}).get("message")
+                raw_message = None if too_many_tool_calls else response.get("raw", {}).get("message")
                 messages.append(raw_message or {
                     "role": "assistant",
                     "content": response.get("content", ""),
@@ -373,7 +381,7 @@ class AutonomousTaskRunner:
                         "role": "tool",
                         "content": json.dumps(result, ensure_ascii=False),
                     })
-                    if result.get("success"):
+                    if self._tool_succeeded(result):
                         consecutive_failures = 0
                     else:
                         consecutive_failures += 1
