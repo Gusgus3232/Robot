@@ -50,7 +50,8 @@ class ToolRouter:
                 "role": "system",
                 "content": (
                     "You are a capability router for an autonomous robot.\n"
-                    "Select tools needed to fulfill the user's latest request.\n\n"
+                    "Select tools needed to fulfill the user's latest request using recent conversation context.\n"
+                    "Short confirmations such as yes, correct, or do it can confirm an action the assistant just clarified; route that confirmed action from the conversation history.\n\n"
                     "Rules:\n"
                     "1. Greetings and ordinary conversation need no tools.\n"
                     "2. Select tools when an action or information retrieval "
@@ -73,7 +74,16 @@ class ToolRouter:
                 "content": (
                     "AVAILABLE TOOLS:\n"
                     + json.dumps(catalog, ensure_ascii=False)
-                    + "\n\nUSER REQUEST:\n"
+                    + "\n\nRECENT CONVERSATION:\n"
+                    + json.dumps(
+                        [
+                            {"role": message.get("role"), "content": message.get("content", "")}
+                            for message in (conversation or [])[-8:]
+                            if message.get("role") in ("user", "assistant", "tool")
+                        ],
+                        ensure_ascii=False
+                    )
+                    + "\n\nLATEST USER REQUEST:\n"
                     + user_text
                 )
             }
