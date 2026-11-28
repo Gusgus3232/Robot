@@ -361,8 +361,18 @@ class PerceptionRuntime:
         colors = [word for word in parts if word in COLOR_WORDS]
         nouns = [word for word in parts if word not in COLOR_WORDS]
 
+        label_words = set(label.replace("-", " ").replace("_", " ").split())
+        aliases = {
+            "stairs": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "stair": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "staircase": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "stairway": {"stair", "stairs", "staircase", "stairway", "steps"},
+        }
         if nouns and not any(
-            word == label or word in label or label in word
+            word == label
+            or word in label
+            or label in word
+            or bool(aliases.get(word, {word}) & label_words)
             for word in nouns
         ):
             return False
@@ -524,16 +534,35 @@ class PerceptionRuntime:
             caption = f"YOLOE currently detects: {summary}."
         else:
             caption = "YOLOE currently detects no recognized objects."
+        # Tool results must be plain JSON data. Do not expose NumPy masks,
+        # source frames, or other internal detector payloads to the registry.
+        serializable_objects = []
+        for obj in snapshot["objects"]:
+            box = obj.get("box", [])
+            serializable_objects.append({
+                "label": str(obj.get("label", "object")),
+                "confidence": float(obj.get("confidence", 0.0)),
+                "box": [float(value) for value in box],
+                "track_id": (
+                    int(obj["id"])
+                    if isinstance(obj.get("id"), (int, np.integer))
+                    else None
+                ),
+                "source": "yoloe_bytetrack",
+            })
         return {
             "caption": caption,
-            "objects": [dict(obj) for obj in snapshot["objects"]],
-            "timestamp": snapshot["timestamp"],
+            "objects": serializable_objects,
+            "timestamp": float(snapshot["timestamp"]),
             "model": "YOLOE + ByteTrack",
         }
 
-    def inspect_visual_input(self, instruction):
+    def inspect_visual_input(self, instruction=None, target=None):
+        # Local models sometimes emit "target" even though older schemas used
+        # "instruction". Accept either spelling at the runtime boundary.
+        instruction = instruction if instruction is not None else target
         if not isinstance(instruction, str) or not instruction.strip():
-            raise ValueError("A visual instruction is required.")
+            raise ValueError("A visual instruction or target is required.")
 
         snapshot = self.get_fast_snapshot()
         if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
