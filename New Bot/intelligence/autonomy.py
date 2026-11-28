@@ -1,0 +1,404 @@
+import json
+import math
+import threading
+import time
+
+
+class AutonomousTaskRunner:
+    """
+    Persistent goal executor. The language model chooses perception and
+    movement tools on every decision cycle; this class only enforces lifecycle
+    and physical-action safety boundaries.
+    """
+
+    CONTROL_TOOLS = {
+        "start_autonomous_task",
+        "stop_autonomous_task",
+        "get_autonomous_task_status",
+        "execute_movement_sequence",
+    }
+    VISUAL_TOOLS = {
+        "inspect_visual_input",
+        "describe_scene",
+        "start_object_tracking",
+        "get_object_tracking",
+    }
+    MAX_ACTION_DURATION = 0.40
+    CAMERA_MAX_AGE = 1.5
+    MAX_TOOL_CALLS_PER_DECISION = 4
+
+    def __init__(self, provider, registry, perception):
+        self.provider = provider
+        self.registry = registry
+        self.perception = perception
+        self._lock = threading.RLock()
+        self._active = threading.Event()
+        self._cancel = threading.Event()
+        self._generation = 0
+        self._worker = None
+        self._status = {
+            "active": False,
+            "state": "idle",
+            "goal": None,
+            "message": "No autonomous task is active.",
+            "decisions": 0,
+            "tool_calls": 0,
+            "last_tool": None,
+        }
+
+    def register_tools(self, registry):
+        registry.register(
+            name="start_autonomous_task",
+            description=(
+                "Start a persistent AI-directed physical task. Supply the user's "
+                "goal in natural language. The AI will repeatedly observe the "
+                "camera, select perception/tracking/movement tools, evaluate the "
+                "results, and choose its next action. Use for goals such as "
+                "following a moving target, finding and approaching an object, "
+                "or visually searching an area. This is not a fixed follow or "
+                "approach routine; the AI decides how to use the available tools."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "goal": {
+                        "type": "string",
+                        "description": "The complete goal and any constraints supplied by the user."
+                    }
+                },
+                "required": ["goal"]
+            },
+            handler=self.start
+        )
+        registry.register(
+            name="stop_autonomous_task",
+            description="Cancel the active AI-directed task and immediately stop the motors.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=self.stop
+        )
+        registry.register(
+            name="get_autonomous_task_status",
+            description="Read the active autonomous goal, current state, and most recent action.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=self.get_status
+        )
+
+    def _set_status(self, **values):
+        with self._lock:
+            self._status.update(values)
+
+    def get_status(self):
+        with self._lock:
+            return dict(self._status)
+
+    def start(self, goal):
+        goal = str(goal).strip()
+        if not goal:
+            return {"success": False, "message": "An autonomous goal is required."}
+
+        with self._lock:
+            if self._active.is_set():
+                return {
+                    "success": False,
+                    "message": "An autonomous task is already active. Stop it before starting another.",
+                    "goal": self._status.get("goal"),
+                }
+            self._generation += 1
+            generation = self._generation
+            self._cancel.clear()
+            self._active.set()
+            self._status = {
+                "active": True,
+                "state": "starting",
+                "goal": goal,
+                "message": "AI task planner starting.",
+                "decisions": 0,
+                "tool_calls": 0,
+                "last_tool": None,
+            }
+            self._worker = threading.Thread(
+                target=self._run,
+                args=(goal, generation),
+                name="robot-autonomous-task",
+                daemon=True,
+            )
+            self._worker.start()
+
+        print(f"[AUTONOMY] Started goal: {goal}", flush=True)
+        return {"success": True, "status": "started", "goal": goal}
+
+    def stop(self):
+        with self._lock:
+            was_active = self._active.is_set()
+            self._generation += 1
+            self._cancel.set()
+            self._active.clear()
+            self._status.update({
+                "active": False,
+                "state": "stopped",
+                "message": "Autonomous task cancelled by user.",
+            })
+
+        # This stop replaces any in-flight timed movement. A worker that
+        # returns from an LLM request later sees the generation change.
+        result = self.registry.execute("stop_robot", {})
+        print("[AUTONOMY] Stop requested.", flush=True)
+        return {
+            "success": bool(result.get("success")),
+            "was_active": was_active,
+            "motor_stop": result,
+            "message": "Autonomous task cancelled and stop command sent.",
+        }
+
+    def _camera_is_fresh(self):
+        status = self.perception.get_status()
+        age = status.get("frame_age_seconds")
+        return (
+            status.get("running") is True
+            and age is not None
+            and age <= self.CAMERA_MAX_AGE
+        ), status
+
+    @staticmethod
+    def _decode_arguments(tool_call):
+        function = tool_call.get("function", {})
+        name = function.get("name")
+        arguments = function.get("arguments", {})
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                arguments = None
+        return name, arguments
+
+    def _safe_execute(self, name, arguments, generation, visual_observed):
+        if self._cancel.is_set() or generation != self._generation:
+            return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
+
+        if name == "move_robot":
+            fresh, status = self._camera_is_fresh()
+            if not fresh:
+                return {
+                    "success": False,
+                    "tool": name,
+                    "error": (
+                        "Movement blocked because the camera is unavailable or stale: "
+                        f"{status.get('frame_age_seconds')!r}s old."
+                    ),
+                }, visual_observed
+            if not visual_observed:
+                return {
+                    "success": False,
+                    "tool": name,
+                    "error": "Movement requires a fresh visual observation after the previous movement.",
+                }, visual_observed
+
+            try:
+                linear = float(arguments.get("linear", 0.0))
+                angular = float(arguments.get("angular", 0.0))
+                if not math.isfinite(linear) or not math.isfinite(angular):
+                    raise ValueError("Movement values must be finite.")
+                arguments["linear"] = max(-1.0, min(1.0, linear))
+                arguments["angular"] = max(-1.0, min(1.0, angular))
+                requested_duration = arguments.get("duration")
+                if requested_duration is None:
+                    duration = self.MAX_ACTION_DURATION
+                else:
+                    duration = float(requested_duration)
+                    if not math.isfinite(duration) or duration <= 0:
+                        raise ValueError("Movement duration must be finite and positive.")
+                    duration = min(duration, self.MAX_ACTION_DURATION)
+                arguments["duration"] = duration
+            except (TypeError, ValueError) as error:
+                return {"success": False, "tool": name, "error": str(error)}, visual_observed
+
+            result = self.registry.execute(name, arguments)
+            return result, False
+
+        result = self.registry.execute(name, arguments)
+        if name in self.VISUAL_TOOLS and result.get("success"):
+            visual_observed = True
+        return result, visual_observed
+
+    def _run(self, goal, generation):
+        system_prompt = (
+            "You are the real-time autonomous decision-making system of a mobile robot. "
+            "Your task is to achieve the user's goal by choosing among the provided "
+            "perception, tracking, and movement tools. This is an ongoing observe-plan-act "
+            "loop, not a fixed behavior. Decide what to inspect, which tracking method to "
+            "use, whether to move, how to search, and when the goal is actually complete.\n\n"
+            "OPERATING RULES:\n"
+            "1. Observe before moving. After every movement, obtain a new visual observation "
+            "before issuing another movement command.\n"
+            "2. Prefer the fast detector and existing object tracker when suitable; use "
+            "Florence-backed visual inspection when the fast detector cannot identify or "
+            "reacquire the requested target. Choose tools based on the situation.\n"
+            "3. Use bounding-box position to reason about target direction. Apparent box "
+            "size/area is only a rough relative-proximity cue; it is not a metric distance. "
+            "Never invent centimeters or other measured distances.\n"
+            "4. For a following goal, maintain the relationship requested by the user. "
+            "Do not treat the target becoming close as task completion: you may hold position "
+            "while continuing to observe, then move again if the target changes position.\n"
+            "5. If the target disappears, stop first. Use its last known position and scene "
+            "observations to choose a search strategy. Try short, bounded turns in a chosen "
+            "direction, inspect again, and adapt. Do not blindly spin or drive while the "
+            "target is lost. Reacquire with the available detection/tracking tools.\n"
+            "6. Every autonomous movement is physically limited to a short pulse (at most "
+            "0.40 seconds) by the controller. Use conservative, purposeful commands and "
+            "re-observe between pulses.\n"
+            "7. The robot currently has no ultrasonic distance sensor connected. Do not "
+            "claim ultrasonic readings or guaranteed obstacle avoidance. Do not move when "
+            "camera observations are unavailable or stale. Stop if the situation is unsafe "
+            "or cannot be assessed.\n"
+            "8. Use stop_robot to stop when holding position, when a search is uncertain, "
+            "or when the goal is complete. A temporary stop does not end a follow goal.\n"
+            "9. Continue selecting tools until the goal is achieved, the user cancels, or "
+            "safe progress is not possible. When genuinely complete, respond with "
+            "'TASK_COMPLETE: ' followed by a concise result. If you must abandon safely, "
+            "respond with 'TASK_ABORT: ' and explain why. Do not end with an ordinary "
+            "status sentence while the goal remains active."
+        )
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": "USER GOAL: " + goal},
+        ]
+
+        available = [
+            name for name in self.registry.list_tools()
+            if name not in self.CONTROL_TOOLS
+        ]
+        schemas = self.registry.get_schemas(available)
+        visual_observed = False
+        idle_decisions = 0
+        consecutive_failures = 0
+
+        try:
+            while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
+                fresh, camera_status = self._camera_is_fresh()
+                if not fresh:
+                    self.registry.execute("stop_robot", {})
+                    self._set_status(
+                        state="error",
+                        message=(
+                            "Autonomous task stopped: camera is unavailable or stale "
+                            f"({camera_status.get('frame_age_seconds')!r}s)."
+                        ),
+                    )
+                    break
+
+                self._set_status(state="thinking", message="AI evaluating the latest observations.")
+                try:
+                    response = self.provider.chat(messages, tools=schemas)
+                except Exception as error:
+                    self.registry.execute("stop_robot", {})
+                    self._set_status(state="error", message=f"AI decision request failed: {error}")
+                    break
+
+                tool_calls = response.get("tool_calls", [])
+                if not tool_calls:
+                    answer = (response.get("content") or "").strip()
+                    if answer.startswith("TASK_COMPLETE:"):
+                        self.registry.execute("stop_robot", {})
+                        self._set_status(state="completed", message=answer[len("TASK_COMPLETE:"):].strip() or "Goal completed.")
+                        break
+                    if answer.startswith("TASK_ABORT:"):
+                        self.registry.execute("stop_robot", {})
+                        self._set_status(state="aborted", message=answer[len("TASK_ABORT:"):].strip() or "Task safely abandoned.")
+                        break
+
+                    idle_decisions += 1
+                    messages.append({"role": "assistant", "content": answer})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "The goal is still active. Choose a perception or action tool "
+                            "for the next step, or explicitly return TASK_COMPLETE:/TASK_ABORT:."
+                        ),
+                    })
+                    if idle_decisions >= 3:
+                        self.registry.execute("stop_robot", {})
+                        self._set_status(
+                            state="error",
+                            message="AI repeatedly returned without selecting an action; robot stopped.",
+                        )
+                        break
+                    continue
+
+                idle_decisions = 0
+                if len(tool_calls) > self.MAX_TOOL_CALLS_PER_DECISION:
+                    tool_calls = tool_calls[:self.MAX_TOOL_CALLS_PER_DECISION]
+
+                raw_message = response.get("raw", {}).get("message")
+                messages.append(raw_message or {
+                    "role": "assistant",
+                    "content": response.get("content", ""),
+                    "tool_calls": tool_calls,
+                })
+
+                for tool_call in tool_calls:
+                    if self._cancel.is_set() or generation != self._generation:
+                        break
+                    name, arguments = self._decode_arguments(tool_call)
+                    if name not in available or not isinstance(arguments, dict):
+                        result = {
+                            "success": False,
+                            "tool": name,
+                            "error": "Tool is unavailable or arguments are invalid.",
+                        }
+                    else:
+                        print(f"[AUTONOMY] AI selected {name}: {arguments}", flush=True)
+                        result, visual_observed = self._safe_execute(
+                            name, arguments, generation, visual_observed
+                        )
+
+                    with self._lock:
+                        self._status["tool_calls"] += 1
+                        self._status["last_tool"] = name
+                        self._status["decisions"] += 1
+                        self._status["state"] = "acting" if name == "move_robot" else "observing"
+                        self._status["message"] = (
+                            f"AI used {name}: "
+                            + ("success" if result.get("success") else result.get("error", "failed"))
+                        )
+                    print(f"[AUTONOMY] Tool result: {result}", flush=True)
+                    messages.append({
+                        "role": "tool",
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+                    if result.get("success"):
+                        consecutive_failures = 0
+                    else:
+                        consecutive_failures += 1
+                        if consecutive_failures >= 5:
+                            self.registry.execute("stop_robot", {})
+                            self._set_status(
+                                state="error",
+                                message="Repeated tool failures; robot stopped for safety.",
+                            )
+                            return
+
+                # Keep recent action/observation context without allowing an
+                # indefinite task to grow the local model context forever.
+                if len(messages) > 24:
+                    messages = messages[:2] + messages[-18:]
+                time.sleep(0.03)
+
+        except Exception as error:
+            print(f"[AUTONOMY] Task error: {type(error).__name__}: {error}", flush=True)
+            self.registry.execute("stop_robot", {})
+            self._set_status(state="error", message=f"{type(error).__name__}: {error}")
+        finally:
+            # Do not let an old worker stop a newer task's movement.
+            if generation == self._generation:
+                try:
+                    self.registry.execute("stop_robot", {})
+                except Exception as error:
+                    print(f"[AUTONOMY] Final stop failed: {error}", flush=True)
+                with self._lock:
+                    final_state = self._status.get("state")
+                    if final_state in ("thinking", "acting", "observing", "starting"):
+                        final_state = "stopped"
+                    self._status["active"] = False
+                    self._status["state"] = final_state
+                    self._active.clear()
+                print(f"[AUTONOMY] Task ended: {final_state}", flush=True)
