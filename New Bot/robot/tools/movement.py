@@ -1,4 +1,5 @@
 import asyncio
+import math
 import threading
 
 from robot.core.motion import MAX_TIMED_DURATION, MotionController
@@ -23,7 +24,13 @@ class MovementTools:
         if not self._loop_ready.wait(timeout=5):
             raise RuntimeError("Motor controller event loop failed to start.")
 
-        self._run(self._initialize())
+        try:
+            self._run(self._initialize())
+        except Exception:
+            self._closed = True
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self.thread.join(timeout=5)
+            raise
         self._register_tools(registry)
 
     def _run_loop(self):
@@ -136,15 +143,15 @@ class MovementTools:
             if not isinstance(step, dict):
                 raise ValueError(f"Step {index} must be an object.")
             try:
-                linear = float(step["linear"])
-                angular = float(step["angular"])
-                duration = float(step["duration"])
+                raw_values = (step["linear"], step["angular"], step["duration"])
+                if any(isinstance(value, bool) for value in raw_values):
+                    raise ValueError("Boolean values are not valid movement numbers.")
+                linear, angular, duration = map(float, raw_values)
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError(
                     f"Step {index} requires numeric linear, angular, and duration values."
                 ) from error
-            if not all(map(lambda value: value == value and abs(value) != float("inf"),
-                           (linear, angular, duration))):
+            if not all(math.isfinite(value) for value in (linear, angular, duration)):
                 raise ValueError(f"Step {index} values must be finite.")
             if duration <= 0 or duration > MAX_TIMED_DURATION:
                 raise ValueError(
