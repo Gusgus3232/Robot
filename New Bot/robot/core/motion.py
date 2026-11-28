@@ -6,7 +6,6 @@ from robot.core.contracts import MotionCommand
 from robot.hardware.drive import DriveInterface
 
 
-MAX_DURATION = 10.0
 MAX_SEQUENCE_STEPS = 32
 
 
@@ -41,8 +40,8 @@ class MotionController:
     @staticmethod
     def _duration(value):
         duration = float(value)
-        if not math.isfinite(duration) or duration <= 0 or duration > MAX_DURATION:
-            raise ValueError(f"Duration must be greater than 0 and at most {MAX_DURATION:g} seconds.")
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("Duration must be a finite number greater than zero.")
         return duration
 
     async def connect(self):
