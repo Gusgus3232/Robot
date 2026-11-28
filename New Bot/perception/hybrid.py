@@ -21,7 +21,7 @@ class HybridPerception:
         self.florence_lock = threading.Lock()
 
         print("Hybrid perception ready.")
-        print("RT-DETR: continuous")
+        print("YOLOE: continuous")
         print("Florence-2: background preload + on-demand detection")
 
     def update_fast(self, detections):
