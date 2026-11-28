@@ -18,8 +18,8 @@ class ToolRouter:
         # A compound goal that includes movement must be handed to the
         # autonomous planner rather than consumed as a one-shot camera query.
         if re.search(
-            r"\\b(follow|following|track|stay\\s+with|go\\s+to|drive\\s+to|"
-            r"move\\s+to|navigate\\s+to|head\\s+to|approach|reach)\\b",
+            r"\b(follow|following|track|stay\s+with|go\s+to|drive\s+to|"
+            r"move\s+to|navigate\s+to|head\s+to|approach|reach)\b",
             text
         ):
             return None
