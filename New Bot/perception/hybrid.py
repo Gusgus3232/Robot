@@ -30,13 +30,32 @@ class HybridPerception:
     def get_objects(self):
         return self.world.snapshot()
 
+    def preload_florence(self):
+        """Initialize Florence in the background before a target needs it."""
+        return self.florence_executor.submit(self._ensure_florence)
+
+    def _ensure_florence(self):
+        with self.florence_lock:
+            if self.florence_system is None:
+                from perception.system import PerceptionSystem
+
+                print("Initializing Florence-2 in background...")
+                self.florence_system = PerceptionSystem()
+                device = getattr(
+                    getattr(self.florence_system, "model", None),
+                    "device",
+                    "unknown"
+                )
+                print(f"Florence-2 ready on {device}.")
+        return self.florence_system
+
     def request_florence(self, frame, query):
         """
-        Called explicitly by the intelligence/LLM layer.
+        Submit open-vocabulary detection without blocking the caller.
 
-        Returns a Future. Does not block the caller.
+        The single worker serializes model access and also performs startup
+        preloading, preventing concurrent Florence model initialization.
         """
-
         if not query or not query.strip():
             raise ValueError("Florence query cannot be empty.")
 
@@ -47,16 +66,7 @@ class HybridPerception:
         )
 
     def _run_florence(self, frame, query):
-
-        # Import and initialize only when first requested.
-        with self.florence_lock:
-
-            if self.florence_system is None:
-                from perception.system import PerceptionSystem
-
-                print("Initializing Florence-2 on demand...")
-
-                self.florence_system = PerceptionSystem()
+        self._ensure_florence()
 
         print(f"Florence-2 query: {query}")
 
