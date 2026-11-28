@@ -148,6 +148,14 @@ class VisualTrackingTools:
             "stopped": existed,
         }
 
+    def stop_all(self):
+        with self._lock:
+            tracking_ids = list(self._sessions)
+            self._sessions.clear()
+        for tracking_id in tracking_ids:
+            self.runtime.stop_tracking(tracking_id)
+        return {"success": True, "stopped_sessions": len(tracking_ids)}
+
 
 def register_perception_tools(registry, runtime):
     tracking = VisualTrackingTools(runtime)
@@ -259,4 +267,11 @@ def register_perception_tools(registry, runtime):
             "required": ["tracking_id"]
         },
         handler=tracking.stop
+    )
+
+    registry.register(
+        name="stop_all_object_tracking",
+        description="Stop and release all agent-created optical-flow tracking sessions.",
+        parameters={"type": "object", "properties": {}, "required": []},
+        handler=tracking.stop_all
     )
