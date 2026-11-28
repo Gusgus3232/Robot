@@ -2,7 +2,7 @@
 
 Visual navigation is an autonomous goal task. The language model, not a
 hard-coded follow/approach controller, chooses how to combine the robot's
-existing perception and movement capabilities.
+perception and movement capabilities.
 
 ## Goal execution
 
@@ -18,33 +18,37 @@ keeps the task active and repeatedly asks the AI to observe, evaluate, and
 choose its next tool call until the goal is completed, safely abandoned, or
 cancelled.
 
-The AI can select among these independent capabilities:
+The AI can select among these capabilities:
 
-- get_camera_status — camera and detector health
-- describe_scene — Florence-2 scene description
-- inspect_visual_input — open-vocabulary visual search using RT-DETR first
-  and Florence-2 when needed
-- start_object_tracking — acquire a named target and initialize the existing
-  optical-flow tracker
-- get_object_tracking — obtain the latest tracked position and apparent size
+- get_camera_status — camera and YOLOE detector health
+- describe_scene — inventory of objects currently detected by YOLOE
+- inspect_visual_input — search the latest YOLOE detections by object/category
+- start_object_tracking — acquire a visible target and open a ByteTrack-backed session
+- get_object_tracking — read the latest bounding box and apparent size for that session
 - stop_object_tracking / stop_all_object_tracking — release tracking sessions
 - move_robot — issue a short movement pulse through the shared MotionController
 - stop_robot — stop movement
 - get_motor_status — inspect controller state
 
-The AI decides whether to track, inspect the scene, reacquire a target, turn to
+The AI decides whether to inspect detections, reacquire a target, turn to
 search, move toward a target, hold position, or stop. There is no separate
 hard-coded follow_object or navigate_to_object behavior in the active tool
 registry.
 
-## Perception and relative distance
+## YOLOE + ByteTrack perception
 
-RT-DETR + ByteTrack remains the preferred detector for common objects.
-Florence-2 is used when the fast detector cannot identify or reacquire the
-requested target. The existing optical-flow tracker can maintain a target
-between detector calls. Tracking results preserve the last known normalized
-position and apparent size when the target temporarily leaves the frame, so the
-AI can use that information when choosing a search direction.
+YOLOE prompt-free segmentation is the sole object detector. ByteTrack assigns
+and maintains per-object track IDs, and navigation reads the newest detector
+bounding box directly on each control iteration. Optical-flow tracking and
+Florence-2 fallback inference have been removed from the active perception
+pipeline.
+
+If a target drops out, the robot briefly tolerates missed detections, stops
+moving after the short motion grace period, and tries to reacquire the same
+object using its ByteTrack ID or the last bounding-box overlap/position. It
+does not silently switch to a different same-class object when the candidate
+is spatially inconsistent. If YOLOE does not recognize an object, the robot
+reports it as undetected rather than invoking a slower secondary model.
 
 Visual inspection and tracking report normalized image position and
 apparent_size_ratio (the fraction of the image occupied by the target). This
@@ -57,8 +61,8 @@ depth camera.
 - Every autonomous movement command is limited to a pulse of at most 0.40
   seconds. The AI must obtain a fresh visual observation before issuing its
   next movement command.
-- Autonomous movement is blocked when the camera is unavailable or its latest
-  frame is older than 1.5 seconds.
+- Autonomous navigation stops when camera frames are older than 1.5 seconds
+  or YOLOE detections are older than 1.0 second.
 - Manual movement and explicit stop commands cancel the active autonomous task
   before taking control.
 - All movement still passes through MovementTools and the shared
