@@ -252,13 +252,6 @@ class AutonomousTaskRunner:
         if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
             visual_observed = True
         return result, visual_observed
-lse
-
-        result = self.registry.execute(name, arguments)
-        if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
-            visual_observed = True
-        return result, visual_observed
-
     def _run(self, goal, generation):
         system_prompt = (
             "You are the real-time autonomous decision-making system of a mobile robot. "
