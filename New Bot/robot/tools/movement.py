@@ -5,22 +5,18 @@ from robot.core.motion import MotionController
 
 
 class MovementTools:
-    """Synchronous tool boundary for the shared asynchronous motion controller."""
+    """Synchronous tool boundary for the asynchronous motion controller."""
 
     def __init__(self, registry, drive, controller=None):
         self.drive = drive
         self.controller = controller or MotionController(drive)
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(
-            target=self._run_loop,
-            name="robot-motion-loop",
-            daemon=True
+            target=self._run_loop, name="robot-motion-loop", daemon=True
         )
         self._closed = False
         self._lifecycle_lock = threading.Lock()
-
         self.thread.start()
-
         try:
             self._run(self.controller.connect())
             self._register_tools(registry)
@@ -45,77 +41,96 @@ class MovementTools:
         registry.register(
             name="move_robot",
             description=(
-                "PHYSICAL ACTION TOOL: You MUST call this tool whenever "
-                "the user asks the robot to move, drive, go, travel, turn, "
-                "or rotate. Examples: 'drive forward for 4 seconds', "
-                "'move backward', 'turn left'. Do not merely describe the "
-                "action in text. Linear: -1 to 1, positive forward. "
-                "Angular: -1 to 1, positive left. Set duration in seconds "
-                "when the user specifies a time. Without duration, movement "
-                "continues until replaced by another command or stop_robot."
+                "Execute one physical movement command. Positive linear moves "
+                "forward, negative linear reverses. Positive angular turns left "
+                "in place when linear is zero; negative angular turns right. "
+                "Duration is optional; if supplied it must be greater than zero. "
+                "Use stop_robot to stop continuous movement."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "linear": {"type": "number"},
-                    "angular": {"type": "number"},
+                    "linear": {"type": "number", "minimum": -1, "maximum": 1},
+                    "angular": {"type": "number", "minimum": -1, "maximum": 1},
                     "duration": {
-                        "type": "number",
-                        "description": "Optional movement duration in seconds."
+                        "type": "number", "exclusiveMinimum": 0,
+                        "maximum": 10,
+                        "description": "Optional duration in seconds; omit for continuous movement."
                     }
                 },
                 "required": ["linear", "angular"]
             },
             handler=self.move
         )
-
+        registry.register(
+            name="execute_movement_sequence",
+            description=(
+                "Execute a strict ordered list of movement steps asynchronously. "
+                "Every step requires linear, angular, and positive duration in "
+                "seconds. The next step starts only after the previous duration. "
+                "A new movement command or stop_robot replaces/cancels the sequence."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "description": (
+                            "Ordered movement steps. Each object has linear "
+                            "(-1..1), angular (-1..1), and duration (0..10 seconds)."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "linear": {"type": "number"},
+                                "angular": {"type": "number"},
+                                "duration": {"type": "number"}
+                            },
+                            "required": ["linear", "angular", "duration"]
+                        }
+                    }
+                },
+                "required": ["steps"]
+            },
+            handler=self.execute_sequence
+        )
         registry.register(
             name="stop_robot",
-            description="Immediately stop the robot and cancel any timed movement.",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
+            description="Immediately stop motor output and cancel any active timed movement or sequence.",
+            parameters={"type": "object", "properties": {}, "required": []},
             handler=self.stop
         )
-
         registry.register(
             name="get_motor_status",
-            description="Check the BLE motor connection.",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
+            description=(
+                "Read motion task state and firmware-reported motor output. "
+                "Firmware output is commanded power, not measured wheel motion."
+            ),
+            parameters={"type": "object", "properties": {}, "required": []},
             handler=self.get_status
         )
 
     def move(self, linear, angular, duration=None):
-        result = self._run(
-            self.controller.move(linear, angular, duration)
-        )
+        result = self._run(self.controller.move(linear, angular, duration))
         return {
             "success": True,
             **result,
-            "status": (
-                "Timed movement started."
-                if duration is not None
-                else "Continuous movement started."
-            )
+            "status": "Command accepted by firmware; wheel movement is not independently measured."
+        }
+
+    def execute_sequence(self, steps):
+        result = self._run(self.controller.execute_sequence(steps))
+        return {
+            **result,
+            "status": "Sequence queued. Use get_motor_status to inspect progress."
         }
 
     def stop(self):
-        self._run(self.controller.stop())
-        return {"success": True, "status": "Motors stopped."}
+        result = self._run(self.controller.stop())
+        return {"success": True, **result}
 
     def get_status(self):
-        client = self.drive.client
-        connected = client is not None and client.is_connected
-        return {
-            "connected": connected,
-            "status": "connected" if connected else "disconnected"
-        }
+        return self._run(self.controller.get_status())
 
     def shutdown(self):
         with self._lifecycle_lock:
