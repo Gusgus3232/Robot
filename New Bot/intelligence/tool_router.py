@@ -47,9 +47,52 @@ class ToolRouter:
         return None
 
     @staticmethod
+    def _normalize_voice_command(user_text):
+        """Normalize common Vosk number words and a frequent 'drive' mishearing."""
+        text = user_text.lower().strip()
+
+        # Vosk can transcribe "drive forward" as "try for forward".
+        text = re.sub(
+            r"\btry\s+for\s+(?=(?:forward|forwards|backward|backwards|ahead|straight)\b)",
+            "drive ",
+            text,
+        )
+
+        small_numbers = {
+            "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3,
+            "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+            "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+            "thirteen": 13, "fourteen": 14, "fifteen": 15,
+            "sixteen": 16, "seventeen": 17, "eighteen": 18,
+            "nineteen": 19,
+        }
+        tens = {
+            "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+            "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+        }
+        number_words = "|".join(
+            sorted((*small_numbers.keys(), *tens.keys()), key=len, reverse=True)
+        )
+        number_pattern = re.compile(
+            rf"\b(?P<number>(?:{number_words})(?:[- ](?:{number_words}))?)\b"
+        )
+
+        def replace_number(match):
+            words = match.group("number").replace("-", " ").split()
+            if len(words) == 1:
+                value = small_numbers.get(words[0], tens.get(words[0]))
+            else:
+                first = tens.get(words[0])
+                second = small_numbers.get(words[1])
+                value = first + second if first is not None and second is not None and second < 10 else None
+            return str(value) if value is not None else match.group(0)
+
+        return number_pattern.sub(replace_number, text)
+
+    @staticmethod
     def parse_explicit_motion(user_text):
         """Parse common direct commands without asking the LLM to invent values."""
-        text = user_text.lower().strip()
+        text = ToolRouter._normalize_voice_command(user_text)
         if not text:
             return None
         if re.search(r"\b(status|state|progress)\b", text) and re.search(
@@ -79,12 +122,12 @@ class ToolRouter:
 
         duration_match = re.search(
             r"\b(?:for|during)?\s*(\d+(?:\.\d+)?)\s*"
-            r"(seconds?|secs?|s)\b",
+            r"(seconds?|secs?|s|minutes?|mins?)\b",
             text
         )
         duration = float(duration_match.group(1)) if duration_match else None
-        if duration is not None and duration <= 0:
-            raise ValueError("Movement duration must be greater than zero.")
+        if duration is not None and duration_match.group(2).startswith(("minute", "min")):
+            duration *= 60
 
         speed = 0.50
         if re.search(r"\b(slow|slowly|carefully|gentle)\b", text):
