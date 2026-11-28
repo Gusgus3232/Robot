@@ -30,11 +30,31 @@ class RobotAgent:
         self.messages.append({"role": "user", "content": user_text})
         self.messages.append({
             "role": "assistant",
-            "content": json.dumps(result, ensure_ascii=False)
+            "content": response_text
         })
         return response_text
 
     def run(self, user_text):
+        # Parse ordered movement steps deterministically when the user gives
+        # an explicit sequence, so the LLM cannot reorder or invent parameters.
+        explicit_sequence = self.router.parse_explicit_sequence(user_text)
+        if explicit_sequence:
+            tool_name, arguments = explicit_sequence
+            print(f"[Agent] Executing deterministic sequence: {arguments}")
+            result = self.tools.execute(tool_name, arguments)
+            print(f"[Agent] Tool result: {result}")
+            if not result.get("success"):
+                message = "I couldn't start that movement sequence: " + str(result.get("error", "unknown error"))
+            else:
+                payload = result.get("result", {})
+                message = (
+                    f"Movement sequence {payload.get('sequence_id')} accepted with "
+                    f"{payload.get('total_steps')} ordered steps. It runs asynchronously; "
+                    "use stop to cancel it. Firmware command acknowledgements do not "
+                    "measure actual wheel rotation."
+                )
+            return self._record_tool_result(user_text, result, message)
+
         # Direct motion commands are parsed and executed without asking the
         # language model to choose motor values or invent duration arguments.
         explicit = self.router.parse_explicit_motion(user_text)
