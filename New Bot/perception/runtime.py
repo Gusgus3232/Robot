@@ -291,16 +291,23 @@ class PerceptionRuntime:
     def _tracking_loop(self):
         """Advance optical flow once for every newly captured camera frame."""
         while not self._stop_event.is_set():
-            observation = self.get_observation()
-            if observation is None:
-                time.sleep(0.005)
-                continue
+            with self._frame_lock:
+                if (
+                    self._frame is None
+                    or self._frame_timestamp <= self._tracking_loop_last_timestamp
+                ):
+                    observation = None
+                else:
+                    observation = {
+                        "image": self._frame.copy(),
+                        "timestamp": self._frame_timestamp
+                    }
 
-            timestamp = observation["timestamp"]
-            if timestamp <= self._tracking_loop_last_timestamp:
+            if observation is None:
                 time.sleep(0.002)
                 continue
 
+            timestamp = observation["timestamp"]
             with self._tracking_lock:
                 object_ids = list(self._tracking_last_timestamp.keys())
                 tracked_items = []
