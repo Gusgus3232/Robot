@@ -127,7 +127,7 @@ class NavigationController:
         if not targets:
             return None
 
-        if previous_id is not None:
+        if previous_id is not None and previous_id != -1:
             same_track = [
                 obj for obj in targets
                 if obj.get("id") == previous_id
