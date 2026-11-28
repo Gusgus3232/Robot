@@ -1,0 +1,6 @@
+--index-url https://stable.repo.amd.com/rocm/whl-next/
+--extra-index-url https://pypi.org/simple
+
+# AMD Radeon RX 7700 XT = gfx1101
+torch[device-gfx1101]==2.15.0+rocm10.2.0
+torchvision[device-gfx1101]==0.29.2+rocm10.2.0
