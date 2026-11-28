@@ -64,6 +64,49 @@ class ToolRegistry:
 
         return schemas
 
+    def _normalize_arguments(self, name, arguments):
+        if not isinstance(arguments, dict):
+            raise ValueError("Tool arguments must be a JSON object.")
+
+        properties = self.tools[name]["parameters"].get("properties", {})
+        normalized = dict(arguments)
+        for key, value in normalized.items():
+            if properties.get(key, {}).get("type") == "array" and isinstance(value, str):
+                try:
+                    normalized[key] = json.loads(value)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        f"'{key}' is not a valid JSON array: {error}"
+                    ) from error
+        return normalized
+
+    def _validate_value(self, value, schema, path):
+        expected = schema.get("type")
+        checks = {
+            "string": lambda v: isinstance(v, str),
+            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+            "boolean": lambda v: isinstance(v, bool),
+            "object": lambda v: isinstance(v, dict),
+            "array": lambda v: isinstance(v, list),
+        }
+        if expected in checks and not checks[expected](value):
+            raise ValueError(f"'{path}' must be {expected}.")
+
+        if expected == "object":
+            properties = schema.get("properties", {})
+            for required_key in schema.get("required", []):
+                if required_key not in value:
+                    raise ValueError(f"Missing required argument: {path}.{required_key}")
+            for child_key, child_value in value.items():
+                if child_key not in properties:
+                    raise ValueError(f"Unexpected argument: {path}.{child_key}")
+                self._validate_value(child_value, properties[child_key], f"{path}.{child_key}")
+
+        if expected == "array" and schema.get("items"):
+            for index, item in enumerate(value):
+                self._validate_value(item, schema["items"], f"{path}[{index}]")
+
     def _validate_arguments(self, name, arguments):
         if not isinstance(arguments, dict):
             raise ValueError("Tool arguments must be a JSON object.")
@@ -80,29 +123,7 @@ class ToolRegistry:
             if key not in properties:
                 raise ValueError(f"Unexpected argument: {key}")
 
-            expected_type = properties[key].get("type")
-
-            if expected_type == "string" and not isinstance(value, str):
-                raise ValueError(f"'{key}' must be a string.")
-
-            if expected_type == "integer" and (
-                not isinstance(value, int) or isinstance(value, bool)
-            ):
-                raise ValueError(f"'{key}' must be an integer.")
-
-            if expected_type == "number" and (
-                not isinstance(value, (int, float)) or isinstance(value, bool)
-            ):
-                raise ValueError(f"'{key}' must be a number.")
-
-            if expected_type == "boolean" and not isinstance(value, bool):
-                raise ValueError(f"'{key}' must be a boolean.")
-
-            if expected_type == "array" and not isinstance(value, list):
-                raise ValueError(f"'{key}' must be an array.")
-
-            if expected_type == "object" and not isinstance(value, dict):
-                raise ValueError(f"'{key}' must be an object.")
+            self._validate_value(value, properties[key], key)
 
     def execute(self, name, arguments=None):
         if name not in self.tools:
@@ -116,6 +137,7 @@ class ToolRegistry:
             arguments = {}
 
         try:
+            arguments = self._normalize_arguments(name, arguments)
             self._validate_arguments(name, arguments)
 
             result = self.tools[name]["handler"](**arguments)
