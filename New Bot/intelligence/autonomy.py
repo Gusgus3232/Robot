@@ -32,6 +32,7 @@ class AutonomousTaskRunner:
         self.registry = registry
         self.perception = perception
         self._lock = threading.RLock()
+        self._motion_lock = threading.Lock()
         self._active = threading.Event()
         self._cancel = threading.Event()
         self._generation = 0
@@ -144,9 +145,10 @@ class AutonomousTaskRunner:
                 "message": "Autonomous task cancelled by user.",
             })
 
-        # This stop replaces any in-flight timed movement. A worker that
-        # returns from an LLM request later sees the generation change.
-        result = self.registry.execute("stop_robot", {})
+        # Advance the generation before taking the motion lock. Any worker
+        # waiting to dispatch a command will then fail its generation check.
+        with self._motion_lock:
+            result = self.registry.execute("stop_robot", {})
         self._cleanup_tracking()
         print("[AUTONOMY] Stop requested.", flush=True)
         return {
@@ -155,6 +157,13 @@ class AutonomousTaskRunner:
             "motor_stop": result,
             "message": "Autonomous task cancelled and stop command sent.",
         }
+
+    def _stop_if_current(self, generation):
+        with self._motion_lock:
+            if self._cancel.is_set() or generation != self._generation:
+                return False
+            self.registry.execute("stop_robot", {})
+            return True
 
     def _camera_is_fresh(self):
         status = self.perception.get_status()
@@ -188,45 +197,62 @@ class AutonomousTaskRunner:
         if self._cancel.is_set() or generation != self._generation:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
 
-        if name == "move_robot":
-            fresh, status = self._camera_is_fresh()
-            if not fresh:
-                return {
-                    "success": False,
-                    "tool": name,
-                    "error": (
-                        "Movement blocked because the camera is unavailable or stale: "
-                        f"{status.get('frame_age_seconds')!r}s old."
-                    ),
-                }, visual_observed
-            if not visual_observed:
-                return {
-                    "success": False,
-                    "tool": name,
-                    "error": "Movement requires a fresh visual observation after the previous movement.",
-                }, visual_observed
+        if name in ("move_robot", "stop_robot"):
+            with self._motion_lock:
+                if self._cancel.is_set() or generation != self._generation:
+                    return {
+                        "success": False,
+                        "tool": name,
+                        "error": "Task was cancelled before the motion command was dispatched.",
+                    }, visual_observed
 
-            try:
-                linear = float(arguments.get("linear", 0.0))
-                angular = float(arguments.get("angular", 0.0))
-                if not math.isfinite(linear) or not math.isfinite(angular):
-                    raise ValueError("Movement values must be finite.")
-                arguments["linear"] = max(-1.0, min(1.0, linear))
-                arguments["angular"] = max(-1.0, min(1.0, angular))
-                requested_duration = arguments.get("duration")
-                if requested_duration is None:
-                    duration = self.MAX_ACTION_DURATION
-                else:
-                    duration = float(requested_duration)
-                    if not math.isfinite(duration) or duration <= 0:
-                        raise ValueError("Movement duration must be finite and positive.")
-                    duration = min(duration, self.MAX_ACTION_DURATION)
-                arguments["duration"] = duration
-            except (TypeError, ValueError) as error:
-                return {"success": False, "tool": name, "error": str(error)}, visual_observed
+                if name == "stop_robot":
+                    return self.registry.execute(name, arguments), visual_observed
 
-            result = self.registry.execute(name, arguments)
-            return result, False
+                fresh, status = self._camera_is_fresh()
+                if not fresh:
+                    return {
+                        "success": False,
+                        "tool": name,
+                        "error": (
+                            "Movement blocked because the camera is unavailable or stale: "
+                            f"{status.get('frame_age_seconds')!r}s old."
+                        ),
+                    }, visual_observed
+                if not visual_observed:
+                    return {
+                        "success": False,
+                        "tool": name,
+                        "error": "Movement requires a fresh visual observation after the previous movement.",
+                    }, visual_observed
+
+                try:
+                    linear = float(arguments.get("linear", 0.0))
+                    angular = float(arguments.get("angular", 0.0))
+                    if not math.isfinite(linear) or not math.isfinite(angular):
+                        raise ValueError("Movement values must be finite.")
+                    arguments["linear"] = max(-1.0, min(1.0, linear))
+                    arguments["angular"] = max(-1.0, min(1.0, angular))
+                    requested_duration = arguments.get("duration")
+                    if requested_duration is None:
+                        duration = self.MAX_ACTION_DURATION
+                    else:
+                        duration = float(requested_duration)
+                        if not math.isfinite(duration) or duration <= 0:
+                            raise ValueError("Movement duration must be finite and positive.")
+                        duration = min(duration, self.MAX_ACTION_DURATION)
+                    arguments["duration"] = duration
+                except (TypeError, ValueError) as error:
+                    return {"success": False, "tool": name, "error": str(error)}, visual_observed
+
+                result = self.registry.execute(name, arguments)
+                return result, False
+
+        result = self.registry.execute(name, arguments)
+        if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
+            visual_observed = True
+        return result, visual_observed
+lse
 
         result = self.registry.execute(name, arguments)
         if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
@@ -291,7 +317,7 @@ class AutonomousTaskRunner:
             while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
                 fresh, camera_status = self._camera_is_fresh()
                 if not fresh:
-                    self.registry.execute("stop_robot", {})
+                    self._stop_if_current(generation)
                     self._set_status(
                         state="error",
                         message=(
@@ -313,11 +339,11 @@ class AutonomousTaskRunner:
                 if not tool_calls:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
-                        self.registry.execute("stop_robot", {})
+                        self._stop_if_current(generation)
                         self._set_status(state="completed", message=answer[len("TASK_COMPLETE:"):].strip() or "Goal completed.")
                         break
                     if answer.startswith("TASK_ABORT:"):
-                        self.registry.execute("stop_robot", {})
+                        self._stop_if_current(generation)
                         self._set_status(state="aborted", message=answer[len("TASK_ABORT:"):].strip() or "Task safely abandoned.")
                         break
 
@@ -331,7 +357,7 @@ class AutonomousTaskRunner:
                         ),
                     })
                     if idle_decisions >= 3:
-                        self.registry.execute("stop_robot", {})
+                        self._stop_if_current(generation)
                         self._set_status(
                             state="error",
                             message="AI repeatedly returned without selecting an action; robot stopped.",
@@ -386,7 +412,7 @@ class AutonomousTaskRunner:
                     else:
                         consecutive_failures += 1
                         if consecutive_failures >= 5:
-                            self.registry.execute("stop_robot", {})
+                            self._stop_if_current(generation)
                             self._set_status(
                                 state="error",
                                 message="Repeated tool failures; robot stopped for safety.",
@@ -401,13 +427,13 @@ class AutonomousTaskRunner:
 
         except Exception as error:
             print(f"[AUTONOMY] Task error: {type(error).__name__}: {error}", flush=True)
-            self.registry.execute("stop_robot", {})
+            self._stop_if_current(generation)
             self._set_status(state="error", message=f"{type(error).__name__}: {error}")
         finally:
             # Do not let an old worker stop a newer task's movement.
             if generation == self._generation:
                 try:
-                    self.registry.execute("stop_robot", {})
+                    self._stop_if_current(generation)
                     self._cleanup_tracking()
                 except Exception as error:
                     print(f"[AUTONOMY] Final cleanup failed: {error}", flush=True)
