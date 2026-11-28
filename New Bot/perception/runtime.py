@@ -631,6 +631,7 @@ class PerceptionRuntime:
             "frame": frame,
             "timestamp": observation["timestamp"],
             "offset": (left, top),
+            "reference_box": [x1, y1, x2, y2],
             "crop_size": (right - left, bottom - top)
         }
 
