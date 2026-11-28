@@ -277,7 +277,12 @@ class AutonomousTaskRunner:
             "perception, tracking, and movement tools. This is an ongoing observe-plan-act "
             "loop, not a fixed behavior. Decide what to inspect, which tracking method to "
             "use, whether to move, how to search, and when the goal is actually complete.\n\n"
-            "OPERATING RULES:\n"
+            "OPERATING RULES:\\n"
+            "0. The first planner response MUST call a perception tool; never answer with "
+            "ordinary prose before inspecting the scene. For a named object goal, normally "
+            "begin with start_object_tracking using the object named in the goal. If that "
+            "cannot identify it, use inspect_visual_input or describe_scene and adapt. "
+            "A task is not started in practice until you have made a perception tool call.\\n"
             "1. Observe before moving. After every movement, obtain a new visual observation "
             "before issuing another movement command.\n"
             "2. Prefer the fast detector and existing object tracker when suitable; use "
@@ -337,8 +342,10 @@ class AutonomousTaskRunner:
         last_tool_name = None
 
         try:
+            print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
             while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
                 fresh, camera_status = self._camera_is_fresh()
+                print(f"[AUTONOMY] Camera gate: fresh={fresh}, status={camera_status}", flush=True)
                 if not fresh:
                     self._stop_if_current(generation)
                     if generation == self._generation:
@@ -353,8 +360,16 @@ class AutonomousTaskRunner:
 
                 self._set_status(state="thinking", message="AI evaluating the latest observations.")
                 try:
+                    print(f"[AUTONOMY] Requesting planner decision {self._status.get('decisions', 0) + 1}; tool schemas={len(schemas)}", flush=True)
                     response = self.provider.chat(messages, tools=schemas)
+                    print(
+                        "[AUTONOMY] Planner response: "
+                        f"tool_calls={len(response.get('tool_calls', []))}, "
+                        f"content={(response.get('content') or '')[:500]!r}",
+                        flush=True
+                    )
                 except Exception as error:
+                    print(f"[AUTONOMY] Planner request failed: {error}", flush=True)
                     self._stop_if_current(generation)
                     if generation == self._generation:
                         self._set_status(state="error", message=f"AI decision request failed: {error}")
@@ -375,6 +390,7 @@ class AutonomousTaskRunner:
                         break
 
                     idle_decisions += 1
+                    print(f"[AUTONOMY] Planner returned no tool call (idle {idle_decisions}/3): {answer[:500]!r}", flush=True)
                     messages.append({"role": "assistant", "content": answer})
                     messages.append({
                         "role": "user",
