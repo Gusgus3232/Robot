@@ -70,6 +70,18 @@ class RobotAgent:
                 payload = result.get("result", {})
                 if tool_name == "stop_robot":
                     message = "Stop command acknowledged by the motor controller."
+                elif tool_name == "get_motor_status":
+                    hardware = payload.get("hardware", {})
+                    message = (
+                        f"Motion state: {payload.get('state', 'unknown')} "
+                        f"({payload.get('mode', 'unknown')}). "
+                        f"Current step: {payload.get('current_step', 0)} of "
+                        f"{payload.get('total_steps', 0)}. "
+                        f"Firmware motor outputs: left={hardware.get('left_output', 'unknown')}, "
+                        f"right={hardware.get('right_output', 'unknown')}; "
+                        f"watchdog={hardware.get('watchdog_state', 'unknown')}. "
+                        "These are commanded output values, not measured wheel rotation."
+                    )
                 elif payload.get("duration") is None:
                     message = "Movement command acknowledged by the motor controller. Movement will continue until replaced or stopped."
                 else:
