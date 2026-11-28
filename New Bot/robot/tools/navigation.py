@@ -24,7 +24,7 @@ class NavigationController:
         perception,
         movement,
         close_area=0.12,
-        follow_area=0.08,
+        follow_area=0.30,
         center_tolerance=0.15,
         max_steps=None
     ):
