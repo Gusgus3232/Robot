@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -41,6 +42,10 @@ class PerceptionRuntime:
         self._stop_event = threading.Event()
         self._capture_thread = None
         self._fast_thread = None
+        self._debug_thread = None
+        self._debug_enabled = os.environ.get(
+            "ROBOT_SHOW_DETECTION_WINDOW", "1"
+        ).strip().lower() not in {"0", "false", "no", "off"}
 
         self._connected = False
         self._running = False
@@ -81,7 +86,17 @@ class PerceptionRuntime:
         )
         self._fast_thread.start()
 
+        if self._debug_enabled:
+            self._debug_thread = threading.Thread(
+                target=self._debug_view_loop,
+                name="robot-detection-debug-view",
+                daemon=True
+            )
+            self._debug_thread.start()
+
         print("[Perception] Camera runtime started.")
+        if self._debug_enabled:
+            print("[Perception] Bounding-box debug window enabled (press Q to close it).")
         print("[Perception] RT-DETR + ByteTrack loading in background.")
         print("[Perception] Florence-2 remains on-demand only.")
         print("[Perception] Optical-flow tracker ready.")
@@ -152,6 +167,88 @@ class PerceptionRuntime:
                 self._fast_error = str(error)
                 print(f"[Perception] Fast detector error: {error}")
                 time.sleep(0.1)
+
+    def _debug_view_loop(self):
+        """Display detector and optical-flow boxes without blocking perception."""
+        window_name = "Robot Vision - Bounding Boxes"
+        try:
+            while not self._stop_event.is_set():
+                snapshot = self.get_fast_snapshot()
+                if snapshot is None:
+                    time.sleep(0.05)
+                    continue
+
+                display = snapshot["image"]
+                height, width = display.shape[:2]
+
+                for obj in snapshot["objects"]:
+                    box = obj.get("box")
+                    if not box or len(box) != 4:
+                        continue
+                    x1, y1, x2, y2 = [int(value) for value in box]
+                    label = str(obj.get("label", "object"))
+                    confidence = float(obj.get("confidence", 0.0))
+                    track_id = obj.get("id", -1)
+                    color = (0, 220, 0)
+                    cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
+                    caption = f"{label} #{track_id} {confidence:.2f}"
+                    cv2.putText(
+                        display, caption, (x1, max(18, y1 - 7)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
+                        cv2.LINE_AA
+                    )
+
+                # Overlay active optical-flow targets when their coordinates
+                # are recent enough to correspond closely to this frame.
+                with self._tracking_lock:
+                    tracked = [
+                        dict(item)
+                        for item in self._tracked_cache.values()
+                        if isinstance(item, dict)
+                        and item.get("box")
+                        and abs(
+                            float(item.get("_frame_timestamp", 0.0))
+                            - float(snapshot["timestamp"])
+                        ) <= 0.75
+                    ]
+
+                for item in tracked:
+                    x1, y1, x2, y2 = [
+                        int(value) for value in item["box"]
+                    ]
+                    color = (255, 180, 0)
+                    cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
+                    caption = f"FLOW: {item.get('label', 'target')}"
+                    cv2.putText(
+                        display, caption, (x1, max(18, y1 - 7)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
+                        cv2.LINE_AA
+                    )
+
+                age = max(0.0, time.monotonic() - snapshot["timestamp"])
+                fps = self._fast_fps or 0.0
+                status = (
+                    f"RT-DETR: {len(snapshot['objects'])} objects | "
+                    f"Inference: {fps:.1f} FPS | Frame age: {age:.2f}s"
+                )
+                cv2.rectangle(display, (0, 0), (width, 30), (25, 25, 25), -1)
+                cv2.putText(
+                    display, status, (8, 21),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                    (0, 255, 255), 1, cv2.LINE_AA
+                )
+                cv2.imshow(window_name, display)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    print("[Perception] Bounding-box debug window closed by user.")
+                    break
+                time.sleep(0.01)
+        except Exception as error:
+            print(f"[Perception] Bounding-box debug window unavailable: {error}")
+        finally:
+            try:
+                cv2.destroyWindow(window_name)
+            except Exception:
+                pass
 
     def get_latest_frame(self):
         with self._frame_lock:
@@ -539,7 +636,9 @@ class PerceptionRuntime:
 
         self._stop_event.set()
 
-        for thread in (self._capture_thread, self._fast_thread):
+        for thread in (
+            self._capture_thread, self._fast_thread, self._debug_thread
+        ):
             if thread is not None:
                 thread.join(timeout=5.0)
 
