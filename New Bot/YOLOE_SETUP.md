@@ -1,9 +1,9 @@
 # YOLOE perception setup
 
 The live detector is **YOLOE-26s prompt-free instance segmentation**. It replaces
-RT-DETR as the continuous detector. ByteTrack and the optical-flow tracker remain
-in place. Florence-2 is no longer preloaded; it remains an on-demand fallback for
-queries the live detector does not match.
+RT-DETR and is the sole object detector. **ByteTrack provides the live object
+identities and bounding-box tracking**; there is no optical-flow tracker or
+Florence-2 fallback in the runtime.
 
 ## AMD Radeon RX 7700 XT
 
@@ -67,8 +67,9 @@ Environment overrides:
 
 The detector publishes boxes, ByteTrack IDs and per-instance masks. Color
 matching uses pixels inside the segmentation mask rather than the entire
-rectangular box. Navigation periodically re-anchors its flow tracker from the
-latest YOLOE snapshot without launching another inference.
+rectangular box. Navigation reads the newest YOLOE/ByteTrack box directly on
+each control iteration. If a detection drops out, it pauses and attempts
+reacquisition using the last ByteTrack identity and bounding-box overlap.
 
 FPS and inference latency must be measured on the actual PC. No FPS target is
 assumed from benchmark numbers published for other GPUs.
