@@ -180,6 +180,46 @@ class ToolRouter:
             return ("execute_movement_sequence", {"steps": steps})
         return None
 
+    @staticmethod
+    def parse_explicit_navigation(user_text, available_tools):
+        """Deterministically map natural spoken target commands to visual behaviors."""
+        text = ToolRouter._normalize_voice_command(user_text)
+        if not text:
+            return None
+
+        follow_match = re.search(
+            r"\\b(?:keep\\s+)?(?:following|follow|track|stay\\s+with)\\b\\s+(.*)",
+            text
+        )
+        if follow_match and "follow_object" in available_tools:
+            target = follow_match.group(1).strip(" .,!?:;")
+            target = re.sub(r"^(?:the|a|an)\\s+", "", target)
+            target = re.sub(
+                r"\\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                "",
+                target
+            ).strip()
+            if target:
+                return ("follow_object", {"target": target})
+
+        approach_match = re.search(
+            r"\\b(?:go\\s+(?:over\\s+)?to|drive\\s+to|move\\s+to|"
+            r"navigate\\s+to|head\\s+to|approach|reach)\\b\\s+(.*)",
+            text
+        )
+        if approach_match and "navigate_to_object" in available_tools:
+            target = approach_match.group(1).strip(" .,!?:;")
+            target = re.sub(r"^(?:the|a|an)\\s+", "", target)
+            target = re.sub(
+                r"\\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                "",
+                target
+            ).strip()
+            if target:
+                return ("navigate_to_object", {"target": target})
+
+        return None
+
     def _parse_response(self, content):
         if not content:
             return None
@@ -212,6 +252,11 @@ class ToolRouter:
         if explicit_perception:
             print(f"[Router] Deterministic perception request: {explicit_perception[0]}")
             return [explicit_perception[0]]
+
+        explicit_navigation = self.parse_explicit_navigation(user_text, available)
+        if explicit_navigation:
+            print(f"[Router] Deterministic visual navigation: {explicit_navigation[0]} {explicit_navigation[1]}")
+            return [explicit_navigation[0]]
 
         explicit_sequence = self.parse_explicit_sequence(user_text)
         if explicit_sequence:
