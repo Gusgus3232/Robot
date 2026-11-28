@@ -125,6 +125,12 @@ if __name__ == "__main__":
         print(f"\nInitialization error: {error}")
 
     finally:
+        if "robot" in locals():
+            try:
+                robot.agent.tools.execute("stop_autonomous_task", {})
+            except Exception as error:
+                print(f"Autonomous task shutdown warning: {error}")
+
         if movement_tools is not None:
             movement_tools.shutdown()
 
