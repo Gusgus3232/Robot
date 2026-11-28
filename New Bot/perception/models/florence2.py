@@ -69,10 +69,14 @@ class Florence2Model(VisionModel):
         }
 
         with torch.inference_mode():
+            is_detection = task in {
+                "<OPEN_VOCABULARY_DETECTION>",
+                "<OD>"
+            }
             generated_ids = self.model.generate(
                 **inputs,
-                max_new_tokens=1024,
-                num_beams=3,
+                max_new_tokens=256 if is_detection else 1024,
+                num_beams=2 if is_detection else 3,
                 do_sample=False
             )
 
