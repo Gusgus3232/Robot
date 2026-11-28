@@ -40,8 +40,17 @@ class FlowObjectTracker:
         if x2 <= x1 or y2 <= y1:
             return None
 
+        # Bias feature selection toward the object's interior. Points on
+        # the box boundary are often background and cause tracker drift.
+        inset_x = int((x2 - x1) * 0.10)
+        inset_y = int((y2 - y1) * 0.10)
+        inner_x1 = min(x2 - 1, x1 + inset_x)
+        inner_x2 = max(inner_x1 + 1, x2 - inset_x)
+        inner_y1 = min(y2 - 1, y1 + inset_y)
+        inner_y2 = max(inner_y1 + 1, y2 - inset_y)
+
         mask = np.zeros_like(gray)
-        mask[y1:y2, x1:x2] = 255
+        mask[inner_y1:inner_y2, inner_x1:inner_x2] = 255
 
         return cv2.goodFeaturesToTrack(
             gray,
@@ -81,7 +90,7 @@ class FlowObjectTracker:
         self.objects.pop(object_id, None)
 
     def _update_dense(self, obj, gray):
-        """Track a low-texture box from dense flow when sparse points are absent."""
+        """Estimate coherent target motion from interior dense-flow samples."""
         previous_gray = obj["previous_gray"]
         x1, y1, x2, y2 = map(int, obj["box"])
         height, width = gray.shape
@@ -103,55 +112,76 @@ class FlowObjectTracker:
         x2 = max(0, min(x2, width))
         y1 = max(0, min(y1, height - 1))
         y2 = max(0, min(y2, height))
-        if x2 - x1 < 4 or y2 - y1 < 4:
+        box_width = x2 - x1
+        box_height = y2 - y1
+        if box_width < 6 or box_height < 6:
             obj["lost_frames"] += 1
             obj["previous_gray"] = gray
             return None
 
-        xs = np.linspace(x1 + 1, x2 - 2, num=4).astype(int)
-        ys = np.linspace(y1 + 1, y2 - 2, num=4).astype(int)
+        # Sample the central 70% of the box on a denser grid. This reduces
+        # background motion leaking in from loose detector-box boundaries.
+        margin_x = max(1, int(box_width * 0.15))
+        margin_y = max(1, int(box_height * 0.15))
+        inner_x1 = min(x2 - 1, x1 + margin_x)
+        inner_x2 = max(inner_x1 + 1, x2 - margin_x)
+        inner_y1 = min(y2 - 1, y1 + margin_y)
+        inner_y2 = max(inner_y1 + 1, y2 - margin_y)
+        xs = np.linspace(inner_x1, inner_x2 - 1, num=7).astype(int)
+        ys = np.linspace(inner_y1, inner_y2 - 1, num=7).astype(int)
         grid_x, grid_y = np.meshgrid(xs, ys)
+
         old_points = np.column_stack((
             grid_x.reshape(-1),
             grid_y.reshape(-1)
         )).astype(np.float32)
-        # Advanced indexing preserves the 4x4 sampling-grid dimensions,
-        # producing (4, 4, 2), while old_points is flattened to (16, 2).
-        # Flatten the flow vectors to the same N x 2 layout before arithmetic.
         vectors = np.asarray(
             flow[grid_y, grid_x], dtype=np.float32
         ).reshape(-1, 2)
-        if vectors.shape != old_points.shape:
+
+        finite = np.isfinite(vectors).all(axis=1)
+        old_points = old_points[finite]
+        vectors = vectors[finite]
+        if len(vectors) < self.min_features:
             obj["lost_frames"] += 1
             obj["previous_gray"] = gray
-            print(
-                "[Perception] Dense-flow point shape mismatch: "
-                f"points={old_points.shape}, vectors={vectors.shape}"
-            )
             return None
 
-        new_points = old_points + vectors
+        # Reject flow vectors that disagree with the dominant motion. A
+        # handful of background pixels should not drag the target box away.
+        dominant = np.median(vectors, axis=0)
+        deviations = np.linalg.norm(vectors - dominant, axis=1)
+        inliers = deviations <= max(2.5, min(8.0, 0.12 * max(box_width, box_height)))
+        old_valid = old_points[inliers]
+        vectors_valid = vectors[inliers]
+        if len(vectors_valid) < self.min_features:
+            obj["lost_frames"] += 1
+            obj["previous_gray"] = gray
+            return None
 
-        magnitudes = np.linalg.norm(vectors, axis=1)
+        new_valid = old_valid + vectors_valid
+        magnitudes = np.linalg.norm(vectors_valid, axis=1)
         valid = (
-            np.isfinite(new_points).all(axis=1)
+            np.isfinite(new_valid).all(axis=1)
             & np.isfinite(magnitudes)
             & (magnitudes <= 80.0)
         )
-        old_valid = old_points[valid]
-        new_valid = new_points[valid]
+        old_valid = old_valid[valid]
+        new_valid = new_valid[valid]
         obj["previous_gray"] = gray
 
         if len(new_valid) < self.min_features:
             obj["lost_frames"] += 1
             return None
 
+        transform = None
+        inlier_mask = None
         try:
             transform, inlier_mask = cv2.estimateAffinePartial2D(
                 old_valid,
                 new_valid,
                 method=cv2.RANSAC,
-                ransacReprojThreshold=4.0,
+                ransacReprojThreshold=3.0,
                 maxIters=500,
                 confidence=0.90,
                 refineIters=5
@@ -161,9 +191,14 @@ class FlowObjectTracker:
 
         if transform is not None:
             scale = float(np.hypot(transform[0, 0], transform[1, 0]))
+            inlier_count = (
+                int(np.count_nonzero(inlier_mask))
+                if inlier_mask is not None else 0
+            )
             if (
                 not np.all(np.isfinite(transform))
-                or not 0.5 <= scale <= 2.0
+                or not 0.65 <= scale <= 1.55
+                or inlier_count < self.min_features
             ):
                 transform = None
 
@@ -250,9 +285,33 @@ class FlowObjectTracker:
             obj["source"] = "optical_flow_dense"
             return self._update_dense(obj, gray)
 
-        valid = status.reshape(-1) == 1
-        old_valid = points.reshape(-1, 2)[valid]
-        new_valid = next_points.reshape(-1, 2)[valid]
+        # Forward-backward consistency rejects points whose LK match is
+        # unreliable, including points that drift onto the background.
+        backward_points, backward_status, _ = cv2.calcOpticalFlowPyrLK(
+            gray,
+            previous_gray,
+            next_points,
+            None,
+            **self.lk_params
+        )
+        if backward_points is None or backward_status is None:
+            obj["points"] = None
+            obj["source"] = "optical_flow_dense"
+            return self._update_dense(obj, gray)
+
+        original_points = points.reshape(-1, 2)
+        forward_points = next_points.reshape(-1, 2)
+        reverse_points = backward_points.reshape(-1, 2)
+        valid = (
+            (status.reshape(-1) == 1)
+            & (backward_status.reshape(-1) == 1)
+            & (
+                np.linalg.norm(original_points - reverse_points, axis=1)
+                <= 1.5
+            )
+        )
+        old_valid = original_points[valid]
+        new_valid = forward_points[valid]
 
         if len(new_valid) < self.min_features:
             obj["points"] = None
@@ -282,9 +341,14 @@ class FlowObjectTracker:
         x1, y1, x2, y2 = obj["box"]
         if transform is not None:
             scale = float(np.hypot(transform[0, 0], transform[1, 0]))
+            inlier_count = (
+                int(np.count_nonzero(inlier_mask))
+                if inlier_mask is not None else 0
+            )
             if (
                 not np.all(np.isfinite(transform))
-                or not 0.5 <= scale <= 2.0
+                or not 0.65 <= scale <= 1.55
+                or inlier_count < self.min_features
             ):
                 transform = None
 
