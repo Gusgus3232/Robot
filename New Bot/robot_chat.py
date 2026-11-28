@@ -6,7 +6,6 @@ from robot.tools.registry import ToolRegistry
 
 from robot.hardware.drive import BleMakeblockDrive
 from robot.tools.movement import MovementTools
-from robot.tools.navigation import NavigationController
 
 from perception.runtime import PerceptionRuntime
 from perception.tools import register_perception_tools
@@ -61,58 +60,6 @@ def build_robot():
         movement_tools = MovementTools(registry, drive)
 
         print("Motor controller connected.")
-
-        # Create the spatial navigation system.
-        navigation = NavigationController(
-            perception=runtime,
-            movement=movement_tools,
-            close_area=0.12,
-            center_tolerance=0.15,
-            max_steps=None
-        )
-
-        def stop_all_motion():
-            navigation.stop()
-            return movement_tools.stop()
-
-        registry.tools["stop_robot"]["handler"] = stop_all_motion
-
-        registry.register(
-            name="get_navigation_status",
-            description="Get the current autonomous navigation state, target visibility, and last navigation error.",
-            parameters={"type": "object", "properties": {}, "required": []},
-            handler=navigation.get_status
-        )
-
-        registry.register(
-            name="navigate_to_object",
-            description=(
-                "Goal-directed visual navigation. Use this when the user "
-                "asks the robot to drive to, approach, or reach a visible "
-                "object or person. Examples: drive to the books, go to the "
-                "shoe, approach the chair. This tool handles repeated "
-                "perception, spatial observations, local obstacle checks, "
-                "movement, and replanning internally. Do not combine it "
-                "with separate inspect_visual_input or move_robot calls "
-                "for the same navigation task. It reports whether visual "
-                "proximity was achieved or navigation was blocked."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "The object or person to reach."
-                    },
-                    "max_steps": {
-                        "type": "integer",
-                        "description": "Maximum navigation iterations."
-                    }
-                },
-                "required": ["target"]
-            },
-            handler=navigation.navigate
-        )
 
         provider = OllamaProvider(
             model="llama3.1:latest"
