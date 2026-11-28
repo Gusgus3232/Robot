@@ -334,6 +334,7 @@ class AutonomousTaskRunner:
         visual_observed = False
         idle_decisions = 0
         consecutive_failures = 0
+        last_tool_name = None
 
         try:
             while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
@@ -414,11 +415,26 @@ class AutonomousTaskRunner:
                             "tool": name,
                             "error": "Tool is unavailable or arguments are invalid.",
                         }
+                    elif name == "get_object_tracking" and last_tool_name == "get_object_tracking":
+                        # A repeated tracker poll adds no new information: the
+                        # optical-flow tracker is already updating continuously.
+                        # Return control to the planner so it chooses an action.
+                        result = {
+                            "success": False,
+                            "tool": name,
+                            "error": (
+                                "You already received a current tracking observation. "
+                                "Do not poll again without moving or using another "
+                                "perception tool. Decide whether to move, hold, search, "
+                                "or reacquire using the observation already provided."
+                            ),
+                        }
                     else:
                         print(f"[AUTONOMY] AI selected {name}: {arguments}", flush=True)
                         result, visual_observed = self._safe_execute(
                             name, arguments, generation, visual_observed
                         )
+                    last_tool_name = name
 
                     if self._cancel.is_set() or generation != self._generation:
                         break
