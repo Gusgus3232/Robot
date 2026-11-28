@@ -185,7 +185,10 @@ class PerceptionRuntime:
         return [word for word in words if word not in {
             "the", "a", "an", "that", "this", "over", "there",
             "here", "please", "near", "in", "front", "of", "you",
-            "ahead", "find", "look", "for", "object"
+            "ahead", "find", "look", "for", "object", "objects",
+            "on", "under", "above", "below", "beside", "next", "to",
+            "with", "and", "or", "is", "are", "do", "does", "what",
+            "where", "show", "me", "see", "there"
         }]
 
     @staticmethod
@@ -378,28 +381,25 @@ class PerceptionRuntime:
         if observation is None:
             raise RuntimeError("No camera frame is available.")
 
-        with self._inference_lock:
-            perception = self._get_florence()
-            result = perception.detect(
-                observation["image"],
-                query=instruction
-            )
-
-        detections = []
-        for detection in result.detections:
-            detections.append({
-                "label": detection.label,
-                "confidence": detection.confidence,
-                "box": detection.box,
-                "center": detection.center,
-                "source": detection.source
-            })
-
+        detections = self.find_target(instruction, allow_florence=True)
+        used_florence = any(
+            detection.get("source") == "florence2"
+            for detection in detections
+        )
         return {
             "instruction": instruction,
-            "detections": detections,
+            "detections": [
+                {
+                    "label": detection.get("label", "unknown"),
+                    "confidence": detection.get("confidence", 0.0),
+                    "box": detection.get("box", []),
+                    "center": detection.get("center", []),
+                    "source": detection.get("source", "rtdetr_bytetrack")
+                }
+                for detection in detections
+            ],
             "timestamp": observation["timestamp"],
-            "model": result.model
+            "model": "Florence-2 fallback" if used_florence else "RT-DETR + ByteTrack"
         }
 
     def stop(self):
