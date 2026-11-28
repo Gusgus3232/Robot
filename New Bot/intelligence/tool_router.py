@@ -1,5 +1,5 @@
-
 import json
+import re
 import time
 
 
@@ -8,6 +8,41 @@ class ToolRouter:
     def __init__(self, provider, tool_registry):
         self.provider = provider
         self.registry = tool_registry
+
+    def _explicit_motion_tool(self, user_text):
+        """Deterministically route unambiguous physical motion commands."""
+        text = user_text.lower().strip()
+        available = set(self.registry.list_tools())
+
+        stop_patterns = (
+            r"\b(stop|halt|freeze|brake)\b",
+            r"\b(cancel|abort)\b.*\b(movement|motion|driving|moving|sequence)\b",
+        )
+        if "stop_robot" in available and any(
+            re.search(pattern, text) for pattern in stop_patterns
+        ):
+            return "stop_robot"
+
+        action = r"\b(move|drive|go|travel|turn|rotate|reverse|back\s+up|come|head)\b"
+        direction = (
+            r"\b(forward|forwards|backward|backwards|reverse|back\s+up|"
+            r"left|right|around|straight|ahead)\b"
+        )
+        duration = r"\b(for|during)\s+\d+(?:\.\d+)?\s*(?:seconds?|secs?|s)\b"
+
+        # Avoid treating instructional questions as commands.
+        instructional = re.match(
+            r"^(how|why|what|when|where)\b", text
+        )
+        if (
+            "move_robot" in available
+            and not instructional
+            and re.search(action, text)
+            and (re.search(direction, text) or re.search(duration, text))
+        ):
+            return "move_robot"
+
+        return None
 
     def _parse_response(self, content):
         if not content:
@@ -44,6 +79,14 @@ class ToolRouter:
 
         if not catalog:
             return []
+
+        explicit_motion_tool = self._explicit_motion_tool(user_text)
+        if explicit_motion_tool:
+            print(
+                "[Router] Explicit physical-action request; "
+                f"required capability: {explicit_motion_tool}"
+            )
+            return [explicit_motion_tool]
 
         router_messages = [
             {
@@ -117,7 +160,6 @@ class ToolRouter:
                 if attempt == 0:
                     time.sleep(0.5)
 
-        # Fail visibly rather than silently pretending no tool is needed.
         raise RuntimeError(
             "Tool routing failed. No action was executed."
         )
