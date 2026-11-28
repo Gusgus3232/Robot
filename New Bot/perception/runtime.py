@@ -583,6 +583,57 @@ class PerceptionRuntime:
         )
         return detections
 
+    def request_tracking_correction(self, query, box, expansion=2.5):
+        """
+        Run a non-blocking Florence check in an expanded crop around the
+        predicted target. The returned metadata maps crop boxes back to the
+        exact full camera frame used for this inference.
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("A target description is required.")
+
+        observation = self.get_observation()
+        if observation is None:
+            return None
+
+        frame = observation["image"]
+        height, width = frame.shape[:2]
+        try:
+            x1, y1, x2, y2 = [float(value) for value in box]
+        except (TypeError, ValueError):
+            return None
+
+        box_width = max(1.0, x2 - x1)
+        box_height = max(1.0, y2 - y1)
+        center_x = (x1 + x2) / 2.0
+        center_y = (y1 + y2) / 2.0
+        crop_width = max(160.0, box_width * float(expansion))
+        crop_height = max(160.0, box_height * float(expansion))
+
+        left = max(0, int(center_x - crop_width / 2.0))
+        top = max(0, int(center_y - crop_height / 2.0))
+        right = min(width, int(center_x + crop_width / 2.0))
+        bottom = min(height, int(center_y + crop_height / 2.0))
+
+        # A crop that covers nearly the whole image provides no speed benefit.
+        if (
+            (right - left) * (bottom - top)
+            >= 0.80 * width * height
+        ):
+            left, top, right, bottom = 0, 0, width, height
+
+        crop = frame[top:bottom, left:right].copy()
+        if crop.size == 0:
+            return None
+
+        return {
+            "future": self._hybrid.request_florence(crop, query.strip()),
+            "frame": frame,
+            "timestamp": observation["timestamp"],
+            "offset": (left, top),
+            "crop_size": (right - left, bottom - top)
+        }
+
     def start_tracking(self, target):
         """Initialize the dedicated optical-flow tracker on the detection frame."""
         object_id = target.get("_tracking_id", target.get("id"))
