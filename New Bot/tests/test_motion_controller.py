@@ -84,6 +84,19 @@ class MotionControllerTests(unittest.IsolatedAsyncioTestCase):
         await self.controller.stop()
         self.assertEqual(self.drive.commands[-1], ("STOP",))
 
+    async def test_navigation_deduplicates_without_blocking_manual_takeover(self):
+        await self.controller.move(0.2, 0.0, owner="navigation")
+        await self.controller.move(0.2, 0.0, owner="navigation")
+        self.assertEqual(len(self.drive.commands), 1)
+
+        await self.controller.move(0.2, 0.0, owner="manual")
+        self.assertEqual(len(self.drive.commands), 2)
+
+        rejected = await self.controller.move(0.2, 0.0, owner="navigation")
+        self.assertFalse(rejected["accepted"])
+        status = await self.controller.get_status()
+        self.assertEqual(status["movement_owner"], "manual")
+
     async def test_new_manual_command_interrupts_sequence(self):
         sequence = asyncio.create_task(self.controller.run_sequence([
             {"linear": 0.2, "angular": 0.0, "duration": 1.0},
