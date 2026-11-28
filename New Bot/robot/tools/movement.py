@@ -101,21 +101,32 @@ class MovementTools:
 
         self._owner = owner
         self._priority = priority
-        self._motion_task = asyncio.create_task(
-            self._motion_loop(linear, angular, duration, owner)
-        )
-        return True
 
-    async def _motion_loop(self, linear, angular, duration, owner):
-        current_task = asyncio.current_task()
+        # Do not report a command as accepted until BLE has actually
+        # accepted the motor write. The Arduino holds the output afterward.
+        try:
+            await self.drive.move(linear, angular)
+        except Exception:
+            self._owner = None
+            self._priority = 0
+            try:
+                await self.drive.stop()
+            except Exception as stop_error:
+                print(f"[MOTOR] Stop after failed command also failed: {stop_error}")
+            raise
+
+        self._motion_task = asyncio.create_task(
+            self._motion_loop(duration, owner)
+        )
         print(
             f"[MOTOR] START owner={owner} linear={linear:.2f} "
             f"angular={angular:.2f} duration={duration}"
         )
+        return True
+
+    async def _motion_loop(self, duration, owner):
+        current_task = asyncio.current_task()
         try:
-            # The Arduino holds the requested output. We send one command,
-            # then keep this task alive until replaced or explicitly stopped.
-            await self.drive.move(linear, angular)
             if duration is None:
                 await asyncio.Future()
             else:
@@ -128,7 +139,7 @@ class MovementTools:
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            print(f"[MOTOR] Movement error: {error}")
+            print(f"[MOTOR] Movement error for {owner}: {error}")
             if self._motion_task is current_task:
                 self._motion_task = None
                 self._owner = None
