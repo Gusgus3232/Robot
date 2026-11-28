@@ -83,15 +83,15 @@ def build_robot():
             name="navigate_to_object",
             description=(
                 "Goal-directed visual navigation. Use this when the user "
-                "asks the robot to drive to, approach, or reach a visible "
                 "object or person. Examples: drive to the books, go to the "
-                "shoe, approach the chair. This tool handles repeated "
-                "perception, spatial observations, local obstacle checks, "
-                "movement, and replanning internally. Do not combine it "
-                "with separate inspect_visual_input or move_robot calls "
-                "for the same navigation task. It uses short timed movement "
-                "pulses and stops if the target is lost or an obstacle is "
-                "detected in the forward corridor."
+                "shoe, approach the chair. Navigation uses RT-DETR/ByteTrack "
+                "for primary detection, the dedicated optical-flow tracker "
+                "for continuous target tracking, and Florence-2 only when "
+                "the fast detector cannot find or reacquire the target. "
+                "It controls movement through the shared MotionController. "
+                "Do not combine it with separate inspect_visual_input or "
+                "move_robot calls for the same navigation task. Camera-based "
+                "obstacle avoidance is not enabled."
             ),
             parameters={
                 "type": "object",
@@ -118,8 +118,10 @@ def build_robot():
             description=(
                 "Continuously follow a visible object or animal while maintaining "
                 "a visual distance buffer. Use for requests such as 'follow the cat' "
-                "or 'keep following that person'. Tracking loss or a detected "
-                "forward obstacle causes the robot to stop. Say stop to cancel."
+                "or 'keep following that person'. Uses RT-DETR/ByteTrack first, "
+                "dedicated optical-flow tracking between detections, and Florence-2 "
+                "only as a fallback. Say stop to cancel. Camera-based obstacle "
+                "avoidance is not enabled."
             ),
             parameters={
                 "type": "object",
