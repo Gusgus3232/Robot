@@ -123,9 +123,21 @@ class NavigationController:
         }
 
     @staticmethod
-    def _select_target(targets, previous_box=None):
+    def _select_target(targets, previous_box=None, previous_id=None):
         if not targets:
             return None
+
+        if previous_id is not None:
+            same_track = [
+                obj for obj in targets
+                if obj.get("id") == previous_id
+            ]
+            if same_track:
+                return max(
+                    same_track,
+                    key=lambda obj: obj.get("confidence", 0.0)
+                )
+
         if previous_box is None:
             return max(
                 targets,
@@ -134,16 +146,26 @@ class NavigationController:
                     obj.get("area_ratio", 0.0)
                 )
             )
-        return max(
+
+        ranked = sorted(
             targets,
             key=lambda obj: (
                 box_iou(previous_box, obj["box"]),
                 obj.get("confidence", 0.0),
                 obj.get("area_ratio", 0.0)
-            )
+            ),
+            reverse=True
         )
+        # If several same-class objects are visible and none overlaps the
+        # last known target, do not silently switch navigation to another one.
+        if len(ranked) > 1 and box_iou(previous_box, ranked[0]["box"]) < 0.05:
+            return None
+        return ranked[0]
 
-    def _find_target(self, target, width, height, allow_florence, previous_box=None):
+    def _find_target(
+        self, target, width, height, allow_florence,
+        previous_box=None, previous_id=None
+    ):
         detections = self.perception.find_target(
             target,
             allow_florence=allow_florence
@@ -152,7 +174,11 @@ class NavigationController:
             self._normalize_detection(detection, width, height)
             for detection in detections
         ]
-        return self._select_target(normalized, previous_box=previous_box)
+        return self._select_target(
+            normalized,
+            previous_box=previous_box,
+            previous_id=previous_id
+        )
 
     def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
@@ -387,7 +413,8 @@ class NavigationController:
                     width,
                     height,
                     allow_florence=False,
-                    previous_box=target_object.get("box")
+                    previous_box=target_object.get("box"),
+                    previous_id=target_object.get("id")
                 )
                 if self._cancel.is_set() or generation != self._generation:
                     return
@@ -436,7 +463,8 @@ class NavigationController:
                             width,
                             height,
                             allow_florence=True,
-                            previous_box=target_object.get("box")
+                            previous_box=target_object.get("box"),
+                            previous_id=target_object.get("id")
                         )
                         last_florence_attempt = time.monotonic()
                         if candidate is not None:
