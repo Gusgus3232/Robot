@@ -278,6 +278,8 @@ class NavigationController:
                 print(f"[NAV] {behavior.title()} task ended: {final_state}.")
 
     def _navigation_loop(self, target, behavior, max_steps, generation):
+        if self._cancel.is_set() or generation != self._generation:
+            return
         self._set_status(state="loading_perception", message="Waiting for fast object detector.")
         ready = self.perception.wait_for_fast_model(timeout=120.0)
         if self._cancel.is_set() or generation != self._generation:
