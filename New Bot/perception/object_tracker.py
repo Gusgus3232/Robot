@@ -57,9 +57,13 @@ class FlowObjectTracker:
 
         features = self._get_features(gray, box)
 
+        # Low-texture targets can still be tracked with dense optical flow.
+        # Do not reject acquisition solely because sparse corners are absent.
         if features is None or len(features) < self.min_features:
-            print(f"Not enough tracking features for {label}")
-            return False
+            print(
+                f"Using dense optical-flow fallback for low-texture target: {label}"
+            )
+            features = None
 
         self.objects[object_id] = {
             "id": object_id,
@@ -68,7 +72,7 @@ class FlowObjectTracker:
             "points": features,
             "previous_gray": gray,
             "lost_frames": 0,
-            "source": "optical_flow"
+            "source": "optical_flow_dense" if features is None else "optical_flow"
         }
 
         return True
@@ -76,19 +80,143 @@ class FlowObjectTracker:
     def remove_object(self, object_id):
         self.objects.pop(object_id, None)
 
+    def _update_dense(self, obj, gray):
+        """Track a low-texture box from dense flow when sparse points are absent."""
+        previous_gray = obj["previous_gray"]
+        x1, y1, x2, y2 = map(int, obj["box"])
+        height, width = gray.shape
+
+        flow = cv2.calcOpticalFlowFarneback(
+            previous_gray,
+            gray,
+            None,
+            0.5,
+            3,
+            15,
+            3,
+            5,
+            1.2,
+            0
+        )
+
+        x1 = max(0, min(x1, width - 1))
+        x2 = max(0, min(x2, width))
+        y1 = max(0, min(y1, height - 1))
+        y2 = max(0, min(y2, height))
+        if x2 - x1 < 4 or y2 - y1 < 4:
+            obj["lost_frames"] += 1
+            obj["previous_gray"] = gray
+            return None
+
+        xs = np.linspace(x1 + 1, x2 - 2, num=4).astype(int)
+        ys = np.linspace(y1 + 1, y2 - 2, num=4).astype(int)
+        grid_x, grid_y = np.meshgrid(xs, ys)
+        old_points = np.column_stack((
+            grid_x.reshape(-1),
+            grid_y.reshape(-1)
+        )).astype(np.float32)
+        vectors = flow[grid_y, grid_x]
+        new_points = old_points + vectors
+
+        magnitudes = np.linalg.norm(vectors, axis=1)
+        valid = (
+            np.isfinite(new_points).all(axis=1)
+            & np.isfinite(magnitudes)
+            & (magnitudes <= 80.0)
+        )
+        old_valid = old_points[valid]
+        new_valid = new_points[valid]
+        obj["previous_gray"] = gray
+
+        if len(new_valid) < self.min_features:
+            obj["lost_frames"] += 1
+            return None
+
+        transform, inlier_mask = cv2.estimateAffinePartial2D(
+            old_valid,
+            new_valid,
+            method=cv2.RANSAC,
+            ransacReprojThreshold=4.0,
+            maxIters=500,
+            confidence=0.90,
+            refineIters=5
+        )
+
+        if transform is not None:
+            scale = float(np.hypot(transform[0, 0], transform[1, 0]))
+            if (
+                not np.all(np.isfinite(transform))
+                or not 0.5 <= scale <= 2.0
+            ):
+                transform = None
+
+        if transform is not None:
+            corners = np.array([
+                [x1, y1, 1.0],
+                [x2, y1, 1.0],
+                [x2, y2, 1.0],
+                [x1, y2, 1.0]
+            ], dtype=np.float32)
+            moved = corners @ transform.T
+            new_box = [
+                int(round(float(np.min(moved[:, 0])))),
+                int(round(float(np.min(moved[:, 1])))),
+                int(round(float(np.max(moved[:, 0])))),
+                int(round(float(np.max(moved[:, 1]))))
+            ]
+            if inlier_mask is not None:
+                inliers = inlier_mask.reshape(-1).astype(bool)
+                if int(np.count_nonzero(inliers)) >= self.min_features:
+                    new_valid = new_valid[inliers]
+        else:
+            movement = np.median(new_valid - old_valid, axis=0)
+            dx, dy = movement
+            new_box = [
+                int(round(x1 + dx)),
+                int(round(y1 + dy)),
+                int(round(x2 + dx)),
+                int(round(y2 + dy))
+            ]
+
+        new_box[0] = max(0, min(new_box[0], width - 1))
+        new_box[1] = max(0, min(new_box[1], height - 1))
+        new_box[2] = max(0, min(new_box[2], width))
+        new_box[3] = max(0, min(new_box[3], height))
+        if new_box[2] <= new_box[0] or new_box[3] <= new_box[1]:
+            obj["lost_frames"] += 1
+            return None
+
+        obj["box"] = new_box
+        obj["lost_frames"] = 0
+        features = self._get_features(gray, new_box)
+        obj["points"] = (
+            features
+            if features is not None and len(features) >= self.min_features
+            else None
+        )
+        obj["source"] = (
+            "optical_flow" if obj["points"] is not None
+            else "optical_flow_dense"
+        )
+
+        return {
+            "id": obj["id"],
+            "label": obj["label"],
+            "box": list(new_box),
+            "center": [
+                (new_box[0] + new_box[2]) // 2,
+                (new_box[1] + new_box[3]) // 2
+            ],
+            "source": obj["source"],
+            "tracking": True
+        }
+
     def _update_one(self, obj, gray):
         previous_gray = obj["previous_gray"]
         points = obj["points"]
 
         if points is None or len(points) < 1:
-            features = self._get_features(gray, obj["box"])
-            obj["previous_gray"] = gray
-            if features is not None and len(features) >= self.min_features:
-                obj["points"] = features
-                obj["lost_frames"] = 0
-            else:
-                obj["lost_frames"] += 1
-            return None
+            return self._update_dense(obj, gray)
 
         next_points, status, _ = cv2.calcOpticalFlowPyrLK(
             previous_gray,
@@ -101,14 +229,9 @@ class FlowObjectTracker:
         if next_points is None or status is None:
             # Re-seed inside the last known box rather than repeatedly trying
             # a permanently invalid optical-flow point set.
-            features = self._get_features(gray, obj["box"])
-            obj["previous_gray"] = gray
-            if features is not None and len(features) >= self.min_features:
-                obj["points"] = features
-                obj["lost_frames"] = 0
-            else:
-                obj["lost_frames"] += 1
-            return None
+            obj["points"] = None
+            obj["source"] = "optical_flow_dense"
+            return self._update_dense(obj, gray)
 
         valid = status.reshape(-1) == 1
         old_valid = points.reshape(-1, 2)[valid]
