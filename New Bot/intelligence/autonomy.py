@@ -252,6 +252,7 @@ class AutonomousTaskRunner:
         if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
             visual_observed = True
         return result, visual_observed
+
     def _run(self, goal, generation):
         system_prompt = (
             "You are the real-time autonomous decision-making system of a mobile robot. "
@@ -324,8 +325,9 @@ class AutonomousTaskRunner:
                 try:
                     response = self.provider.chat(messages, tools=schemas)
                 except Exception as error:
-                    self.registry.execute("stop_robot", {})
-                    self._set_status(state="error", message=f"AI decision request failed: {error}")
+                    self._stop_if_current(generation)
+                    if generation == self._generation:
+                        self._set_status(state="error", message=f"AI decision request failed: {error}")
                     break
 
                 tool_calls = response.get("tool_calls", [])
@@ -386,6 +388,8 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
 
+                    if self._cancel.is_set() or generation != self._generation:
+                        break
                     with self._lock:
                         self._status["tool_calls"] += 1
                         self._status["last_tool"] = name
