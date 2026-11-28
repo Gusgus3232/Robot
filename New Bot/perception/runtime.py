@@ -114,7 +114,7 @@ class PerceptionRuntime:
         if self._debug_enabled:
             print("[Perception] Bounding-box debug window enabled (press Q to close it).")
         print("[Perception] RT-DETR + ByteTrack loading in background.")
-        print("[Perception] Florence-2 remains on-demand only.")
+        print("[Perception] Florence-2 preloading in background for fast open-vocabulary acquisition.")
         print("[Perception] Optical-flow tracker ready.")
 
     def _capture_loop(self):
