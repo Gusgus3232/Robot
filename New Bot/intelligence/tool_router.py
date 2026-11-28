@@ -15,10 +15,14 @@ class ToolRouter:
         if not text:
             return None
 
-        if re.search(r"\b(stop|halt|freeze|brake)\b", text) and (
-            len(text.split()) <= 5 or re.search(
-                r"\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence)\b",
-                text
+        if (
+            re.match(r"^(please\\s+)?(stop|halt|freeze|brake)[.! ]*$", text)
+            or (
+                re.search(r"\\b(stop|halt|freeze|brake)\\b", text)
+                and re.search(
+                    r"\\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence)\\b",
+                    text
+                )
             )
         ):
             return ("stop_robot", {})
@@ -59,6 +63,30 @@ class ToolRouter:
 
         return None
 
+    @classmethod
+    def parse_explicit_sequence(cls, user_text):
+        text = user_text.lower().strip()
+        if not re.search(r"\\b(then|after that|next)\\b|,", text):
+            return None
+        segments = re.split(r",|\\bthen\\b|\\bafter that\\b|\\bnext\\b", text)
+        steps = []
+        for segment in segments:
+            segment = re.sub(r"^\\s*(and|then)\\s+", "", segment).strip(" .;")
+            if not segment or re.fullmatch(r"(and )?(stop|halt|finish)", segment):
+                continue
+            parsed = cls.parse_explicit_motion(segment)
+            if not parsed or parsed[0] != "move_robot":
+                continue
+            arguments = parsed[1]
+            if arguments.get("duration") is None:
+                raise ValueError(
+                    "Every movement sequence step needs an explicit duration."
+                )
+            steps.append(arguments)
+        if len(steps) >= 2:
+            return ("execute_movement_sequence", {"steps": steps})
+        return None
+
     def _parse_response(self, content):
         if not content:
             return None
@@ -85,6 +113,11 @@ class ToolRouter:
         catalog = self.registry.get_catalog()
         if not catalog:
             return []
+
+        explicit_sequence = self.parse_explicit_sequence(user_text)
+        if explicit_sequence:
+            print("[Router] Deterministic ordered movement sequence.")
+            return [explicit_sequence[0], "get_motor_status"]
 
         explicit = self.parse_explicit_motion(user_text)
         if explicit:
