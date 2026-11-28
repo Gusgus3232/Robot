@@ -167,18 +167,25 @@ class ToolRouter:
 
     @classmethod
     def parse_explicit_sequence(cls, user_text):
-        text = user_text.lower().strip()
-        if not re.search(r"\b(then|after that|next)\b|,", text):
+        text = cls._normalize_voice_command(user_text)
+        if not re.search(r"\b(then|than|after that|next)\b|,", text):
             return None
-        segments = re.split(r",|\bthen\b|\bafter that\b|\bnext\b", text)
+
+        # Vosk frequently transcribes the spoken sequence word "then" as
+        # "than". Accept either separator, but only execute if every clause
+        # is a valid timed movement step.
+        segments = re.split(
+            r",|\bthen\b|\bthan\b|\bafter that\b|\bnext\b",
+            text
+        )
         steps = []
         for segment in segments:
-            segment = re.sub(r"^\s*(and|then)\s+", "", segment).strip(" .;")
+            segment = re.sub(r"^\s*(and|then|than)\s+", "", segment).strip(" .;")
             if not segment or re.fullmatch(r"(and )?(stop|halt|finish)", segment):
                 continue
             parsed = cls.parse_explicit_motion(segment)
             if not parsed or parsed[0] != "move_robot":
-                continue
+                return None
             arguments = parsed[1]
             if arguments.get("duration") is None:
                 raise ValueError(
