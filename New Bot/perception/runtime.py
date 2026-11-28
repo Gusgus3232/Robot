@@ -435,7 +435,7 @@ class PerceptionRuntime:
                 **previous,
                 **tracked,
                 "confidence": previous.get("confidence", 0.0),
-                "source": "optical_flow",
+                "source": tracked.get("source", "optical_flow"),
                 "tracking": True,
                 "_frame_timestamp": observation["timestamp"]
             }
