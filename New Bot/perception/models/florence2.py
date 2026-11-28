@@ -19,7 +19,13 @@ class Florence2Model(VisionModel):
     def __init__(self):
         print("Loading Florence-2...")
 
-        self.device = "cpu"
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.dtype = (
+            torch.float16 if self.device == "cuda" else torch.float32
+        )
+
+        if self.device == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = True
 
         self.processor = AutoProcessor.from_pretrained(
             MODEL_NAME,
@@ -29,6 +35,7 @@ class Florence2Model(VisionModel):
         self.model = AutoModelForCausalLM.from_pretrained(
             MODEL_NAME,
             trust_remote_code=True,
+            torch_dtype=self.dtype,
             attn_implementation="eager"
         ).to(self.device)
 
