@@ -261,8 +261,8 @@ class NavigationController:
             # An obsolete worker must never stop a newer manual command or
             # sequence after the user has cancelled/replaced visual navigation.
             self._stop_motion(force=True, generation=generation)
+            self._active.clear()
             if generation == self._generation:
-                self._active.clear()
                 status = self.get_status()
                 final_state = status.get("state")
                 if final_state not in (
@@ -356,8 +356,9 @@ class NavigationController:
                         message=f"Lost visual lock on {target}; motors are stopped."
                     )
 
-                # Reacquire from fast RT-DETR first. Florence is only retried
-                # occasionally if the fast detector cannot find the target.
+                # RT-DETR is the first reacquisition path. If optical flow
+                # cannot initialize (for example, a smooth cup surface), use
+                # each fresh RT-DETR box directly rather than getting stuck.
                 allow_florence = (
                     now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
                 )
@@ -381,22 +382,31 @@ class NavigationController:
                     self._set_status(
                         state="tracking",
                         message=f"Reacquired {candidate.get('label', target)}.",
-                        perception_source=candidate.get("source"),
+                        perception_source=(
+                            "optical_flow" if tracking else candidate.get("source")
+                        ),
                         target_id=target_id
                     )
-                    print(f"[NAV] Reacquired target via {candidate.get('source')}.")
+                    print(
+                        f"[NAV] Reacquired target via "
+                        f"{'optical_flow' if tracking else candidate.get('source')}."
+                    )
+                    if tracking:
+                        time.sleep(OBSERVATION_DELAY)
+                        continue
+                    # Flow tracker has insufficient features: proceed with
+                    # this fresh detector box and retry on the next frame.
+                    tracked = candidate
+                else:
+                    if behavior == "approach" and now - last_seen >= TARGET_LOST_GRACE:
+                        self._set_status(
+                            state="target_lost",
+                            message=f"Could not reacquire {target}; approach stopped."
+                        )
+                        return
+
                     time.sleep(OBSERVATION_DELAY)
                     continue
-
-                if behavior == "approach" and now - last_seen >= TARGET_LOST_GRACE:
-                    self._set_status(
-                        state="target_lost",
-                        message=f"Could not reacquire {target}; approach stopped."
-                    )
-                    return
-
-                time.sleep(OBSERVATION_DELAY)
-                continue
 
             last_seen = time.monotonic()
             target_object = self._normalize_detection(tracked, width, height)
