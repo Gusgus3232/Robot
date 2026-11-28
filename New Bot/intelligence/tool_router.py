@@ -182,42 +182,24 @@ class ToolRouter:
 
     @staticmethod
     def parse_explicit_navigation(user_text, available_tools):
-        """Deterministically map natural spoken target commands to visual behaviors."""
+        """
+        Recognize goal-oriented visual commands and hand the complete goal to
+        the autonomous AI planner. This parser never chooses a movement
+        behavior or motor command.
+        """
+        if "start_autonomous_task" not in available_tools:
+            return None
         text = ToolRouter._normalize_voice_command(user_text)
         if not text:
             return None
 
-        follow_match = re.search(
-            r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with)\b\s+(.*)",
-            text
+        goal_patterns = (
+            r"\\b(?:keep\\s+)?(?:following|follow|track|stay\\s+with)\\b",
+            r"\\b(?:go\\s+(?:over\\s+)?to|drive\\s+to|move\\s+to|"
+            r"navigate\\s+to|head\\s+to|approach|reach)\\b",
         )
-        if follow_match and "follow_object" in available_tools:
-            target = follow_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an|that|this)\s+", "", target)
-            target = re.sub(
-                r"\s+(?:over there|over here|in front of you|ahead of you|please)\b.*$",
-                "",
-                target
-            ).strip()
-            if target:
-                return ("follow_object", {"target": target})
-
-        approach_match = re.search(
-            r"\b(?:go\s+(?:over\s+)?to|drive\s+to|move\s+to|"
-            r"navigate\s+to|head\s+to|approach|reach)\b\s+(.*)",
-            text
-        )
-        if approach_match and "navigate_to_object" in available_tools:
-            target = approach_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an|that|this)\s+", "", target)
-            target = re.sub(
-                r"\s+(?:over there|over here|in front of you|ahead of you|please)\b.*$",
-                "",
-                target
-            ).strip()
-            if target:
-                return ("navigate_to_object", {"target": target})
-
+        if any(re.search(pattern, text) for pattern in goal_patterns):
+            return ("start_autonomous_task", {"goal": user_text.strip()})
         return None
 
     def _parse_response(self, content):
