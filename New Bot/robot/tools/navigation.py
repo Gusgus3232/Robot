@@ -9,6 +9,7 @@ OBSERVATION_DELAY = 0.08
 TARGET_LOST_GRACE = 1.0
 TARGET_LOSS_MOTION_GRACE = 0.25
 FLORENCE_RETRY_INTERVAL = 5.0
+FLORENCE_RECHECK_INTERVAL = 3.0
 MAX_LINEAR_SPEED = 1.0
 MAX_ANGULAR_SPEED = 0.25
 STEERING_GAIN = 0.9
@@ -435,6 +436,11 @@ class NavigationController:
         last_seen = time.monotonic()
         last_florence_attempt = last_seen
         florence_attempted_during_loss = False
+        # Semantic checks run in the background. Optical flow remains the
+        # high-rate path; Florence periodically re-anchors its box without
+        # holding up steering or motor commands.
+        semantic_check = None
+        next_semantic_check = last_seen + 1.5
         step = 0
 
         self._set_status(
@@ -486,6 +492,111 @@ class NavigationController:
             )
             if self._cancel.is_set() or generation != self._generation:
                 return
+
+            now = time.monotonic()
+            if semantic_check is not None and semantic_check["future"].done():
+                try:
+                    result = semantic_check["future"].result()
+                    predicted_box = (
+                        tracked.get("box") if tracked is not None
+                        else target_object.get("box")
+                    )
+                    offset_x, offset_y = semantic_check["offset"]
+                    candidates = []
+                    for detection in result.get("detections", []):
+                        local_box = detection.get("box")
+                        if not local_box or len(local_box) != 4:
+                            continue
+                        full_box = [
+                            int(local_box[0] + offset_x),
+                            int(local_box[1] + offset_y),
+                            int(local_box[2] + offset_x),
+                            int(local_box[3] + offset_y)
+                        ]
+                        overlap = box_iou(full_box, predicted_box)
+                        old_cx = (predicted_box[0] + predicted_box[2]) / 2.0
+                        old_cy = (predicted_box[1] + predicted_box[3]) / 2.0
+                        new_cx = (full_box[0] + full_box[2]) / 2.0
+                        new_cy = (full_box[1] + full_box[3]) / 2.0
+                        center_distance = (
+                            (new_cx - old_cx) ** 2
+                            + (new_cy - old_cy) ** 2
+                        ) ** 0.5
+                        old_diagonal = max(
+                            1.0,
+                            (
+                                (predicted_box[2] - predicted_box[0]) ** 2
+                                + (predicted_box[3] - predicted_box[1]) ** 2
+                            ) ** 0.5
+                        )
+                        if overlap >= 0.02 or center_distance <= max(
+                            60.0, old_diagonal * 0.75
+                        ):
+                            candidates.append((overlap, -center_distance, detection, full_box))
+
+                    if candidates:
+                        _, _, detection, full_box = max(
+                            candidates, key=lambda item: (item[0], item[1])
+                        )
+                        correction = {
+                            **detection,
+                            "box": full_box,
+                            "center": [
+                                (full_box[0] + full_box[2]) // 2,
+                                (full_box[1] + full_box[3]) // 2
+                            ],
+                            "source": "florence2_reanchor",
+                            "_tracking_id": target_id,
+                            "_detector_id": None,
+                            "_tracking_frame": semantic_check["frame"],
+                            "_frame_timestamp": semantic_check["timestamp"]
+                        }
+                        if self.perception.start_tracking(correction):
+                            target_object = correction
+                            tracked = correction
+                            tracking = True
+                            last_seen = now
+                            print(
+                                "[NAV] Florence semantically re-anchored "
+                                f"'{target}' at {full_box}."
+                            )
+                            self._set_status(
+                                state="tracking",
+                                message=f"Florence corrected the tracked box for {target}.",
+                                perception_source="florence2_reanchor",
+                                target_id=target_id
+                            )
+                    else:
+                        print(
+                            f"[NAV] Florence check did not find a plausible "
+                            f"match for '{target}'; keeping the current track."
+                        )
+                except Exception as error:
+                    print(
+                        f"[NAV] Florence re-anchor failed: "
+                        f"{type(error).__name__}: {error}"
+                    )
+                semantic_check = None
+                next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
+
+            if (
+                semantic_check is None
+                and tracking
+                and tracked is not None
+                and now >= next_semantic_check
+            ):
+                try:
+                    request = self.perception.request_tracking_correction(
+                        target,
+                        tracked.get("box", target_object.get("box"))
+                    )
+                    if request is not None:
+                        semantic_check = request
+                except Exception as error:
+                    print(
+                        f"[NAV] Could not schedule Florence re-anchor: {error}"
+                    )
+                next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
 
             if tracked is None:
                 # Reacquisition is a fresh fast-detector query. The target
