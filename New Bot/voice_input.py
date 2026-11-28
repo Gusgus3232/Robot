@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.request
+import zipfile
 from pathlib import Path
 
 
@@ -34,10 +36,8 @@ class IpWebcamVoiceInput:
         if not self.audio_url:
             print("[Voice] Disabled: no IP Webcam audio URL configured.")
             return False
-        if not self.model_path.is_dir():
-            print(f"[Voice] Disabled: Vosk model not found at {self.model_path}")
-            print("       See New Bot/VOICE_INPUT.md for one-time setup.")
-            return False
+        # The Vosk model is not stored in Git. Bootstrap it locally on first
+        # launch instead of silently disabling voice when the folder is absent.
         if shutil.which("ffmpeg") is None:
             print("[Voice] Disabled: FFmpeg was not found on PATH.")
             print("       See New Bot/VOICE_INPUT.md for one-time setup.")
@@ -68,12 +68,79 @@ class IpWebcamVoiceInput:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
+    def _download_model(self):
+        archive_url = (
+            "https://alphacephei.com/vosk/models/"
+            "vosk-model-small-en-us-0.15.zip"
+        )
+        self.model_path.parent.mkdir(parents=True, exist_ok=True)
+        archive_path = self.model_path.parent / (
+            self.model_path.name + ".zip"
+        )
+        partial_path = archive_path.with_suffix(archive_path.suffix + ".part")
+
+        print(
+            "[Voice] Vosk model is missing. Downloading the small English "
+            "offline speech model (one-time setup)..."
+        )
+        try:
+            with urllib.request.urlopen(archive_url, timeout=30) as response:
+                with partial_path.open("wb") as output:
+                    while not self._stop_event.is_set():
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+
+            if self._stop_event.is_set():
+                partial_path.unlink(missing_ok=True)
+                return False
+
+            if not partial_path.is_file() or partial_path.stat().st_size == 0:
+                raise RuntimeError("The Vosk model download was empty.")
+
+            partial_path.replace(archive_path)
+            root = self.model_path.parent.resolve()
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                for member in archive.infolist():
+                    destination = (root / member.filename).resolve()
+                    if destination != root and root not in destination.parents:
+                        raise RuntimeError(
+                            "The Vosk model archive contains an unsafe path."
+                        )
+                archive.extractall(root)
+
+            if not self.model_path.is_dir():
+                raise RuntimeError(
+                    f"Archive extracted, but expected model folder "
+                    f"was not created: {self.model_path}"
+                )
+
+            archive_path.unlink(missing_ok=True)
+            print(f"[Voice] Vosk model installed at {self.model_path}")
+            return True
+        except Exception:
+            partial_path.unlink(missing_ok=True)
+            print(
+                "[Voice] Automatic Vosk setup failed. Check internet access "
+                "and see New Bot/VOICE_INPUT.md for manual installation."
+            )
+            raise
+
     def _listen_loop(self):
         try:
             from vosk import KaldiRecognizer, Model
         except ImportError:
             print("[Voice] Disabled: install dependencies with pip install -r requirements.txt")
             return
+
+        if not self.model_path.is_dir():
+            try:
+                if not self._download_model():
+                    return
+            except Exception as error:
+                print(f"[Voice] Could not prepare Vosk model: {error}")
+                return
 
         try:
             model = Model(str(self.model_path))
