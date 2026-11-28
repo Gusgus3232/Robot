@@ -68,7 +68,7 @@ class FlowObjectTracker:
             "points": features,
             "previous_gray": gray,
             "lost_frames": 0,
-            "source": "florence2"
+            "source": "optical_flow"
         }
 
         return True
