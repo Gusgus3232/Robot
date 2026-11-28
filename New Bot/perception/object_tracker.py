@@ -144,6 +144,14 @@ class FlowObjectTracker:
 
         x1, y1, x2, y2 = obj["box"]
         if transform is not None:
+            scale = float(np.hypot(transform[0, 0], transform[1, 0]))
+            if (
+                not np.all(np.isfinite(transform))
+                or not 0.5 <= scale <= 2.0
+            ):
+                transform = None
+
+        if transform is not None:
             corners = np.array([
                 [x1, y1, 1.0],
                 [x2, y1, 1.0],
