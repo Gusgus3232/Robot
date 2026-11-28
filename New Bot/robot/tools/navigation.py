@@ -644,8 +644,9 @@ class NavigationTools:
                         "maximum": 0.90,
                         "description": (
                             "Optional fraction of the camera image occupied by the "
-                            "target at which to stop; defaults to 0.12. This is a "
-                            "relative visual-size threshold, not a measured distance."
+                            "target for the stop/hold threshold. Defaults to 0.12 for a "
+                            "one-time approach and 0.30 when maintain_target is true. "
+                            "This is a relative visual-size threshold, not a measured distance."
                         )
                     }
                 },
