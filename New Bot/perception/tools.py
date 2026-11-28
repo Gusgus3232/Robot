@@ -189,7 +189,7 @@ def register_perception_tools(registry, runtime):
     registry.register(
         name="describe_scene",
         description=(
-            "Summarize the objects YOLOE currently detects and their labels. "
+            "Summarize the objects YOLOE currently detects using its configured text-prompt vocabulary and labels. "
             "This is a detector-backed inventory, not a generated natural-language caption."
         ),
         parameters={"type": "object", "properties": {}, "required": []},
@@ -202,7 +202,7 @@ def register_perception_tools(registry, runtime):
             "Search the latest YOLOE frame for objects matching a natural-language "
             "description. Returns labels, confidence, bounding boxes, ByteTrack IDs, "
             "normalized centers, apparent image-area ratios, and rough relative proximity. "
-            "It cannot identify concepts outside YOLOE's built-in vocabulary."
+            "Recognition is limited to the robot's configured everyday-object prompt vocabulary."
         ),
         parameters={
             "type": "object",
