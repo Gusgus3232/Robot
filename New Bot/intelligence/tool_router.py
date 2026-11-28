@@ -50,19 +50,14 @@ class ToolRouter:
                 "role": "system",
                 "content": (
                     "You are a capability router for an autonomous robot.\n"
-                    "Select tools needed to fulfill the user's latest request using recent conversation context.\n"
-                    "Short confirmations such as yes, correct, or do it can confirm an action the assistant just clarified; route that confirmed action from the conversation history.\n\n"
+                    "Select tools needed to fulfill the user's latest request.\n\n"
                     "Rules:\n"
                     "1. Greetings and ordinary conversation need no tools.\n"
                     "2. Select tools when an action or information retrieval "
                     "requires them.\n"
                     "3. Select the smallest sufficient set of tools.\n"
-                    "4. For multiple sequential movement actions, select "
-                    "run_movement_sequence. For autonomous approach/follow "
-                    "requests, select navigate_to_object and get_navigation_status "
-                    "only when status is requested. For stop requests, select stop_robot.\n"
-                    "5. Only select names from the supplied catalog.\n"
-                    "6. Never invent tool names.\n\n"
+                    "4. Only select names from the supplied catalog.\n"
+                    "5. Never invent tool names.\n\n"
                     "Return ONLY JSON in this exact structure:\n"
                     '{"use_tools":true,"tools":["tool_name"]}\n'
                     "For no tools, return:\n"
@@ -74,16 +69,7 @@ class ToolRouter:
                 "content": (
                     "AVAILABLE TOOLS:\n"
                     + json.dumps(catalog, ensure_ascii=False)
-                    + "\n\nRECENT CONVERSATION:\n"
-                    + json.dumps(
-                        [
-                            {"role": message.get("role"), "content": message.get("content", "")}
-                            for message in (conversation or [])[-8:]
-                            if message.get("role") in ("user", "assistant", "tool")
-                        ],
-                        ensure_ascii=False
-                    )
-                    + "\n\nLATEST USER REQUEST:\n"
+                    + "\n\nUSER REQUEST:\n"
                     + user_text
                 )
             }

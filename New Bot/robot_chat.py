@@ -6,6 +6,7 @@ from robot.tools.registry import ToolRegistry
 
 from robot.hardware.drive import BleMakeblockDrive
 from robot.tools.movement import MovementTools
+from robot.tools.navigation import NavigationController
 
 from perception.runtime import PerceptionRuntime
 from perception.tools import register_perception_tools
@@ -61,6 +62,45 @@ def build_robot():
 
         print("Motor controller connected.")
 
+        # Create the spatial navigation system.
+        navigation = NavigationController(
+            perception=runtime,
+            movement=movement_tools,
+            close_area=0.12,
+            center_tolerance=0.15,
+            max_steps=25
+        )
+
+        registry.register(
+            name="navigate_to_object",
+            description=(
+                "Goal-directed visual navigation. Use this when the user "
+                "asks the robot to drive to, approach, or reach a visible "
+                "object or person. Examples: drive to the books, go to the "
+                "shoe, approach the chair. This tool handles repeated "
+                "perception, spatial observations, local obstacle checks, "
+                "movement, and replanning internally. Do not combine it "
+                "with separate inspect_visual_input or move_robot calls "
+                "for the same navigation task. It reports whether visual "
+                "proximity was achieved or navigation was blocked."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "The object or person to reach."
+                    },
+                    "max_steps": {
+                        "type": "integer",
+                        "description": "Maximum navigation iterations."
+                    }
+                },
+                "required": ["target"]
+            },
+            handler=navigation.navigate
+        )
+
         provider = OllamaProvider(
             model="llama3.1:latest"
         )
@@ -68,8 +108,8 @@ def build_robot():
         agent = RobotAgent(
             provider=provider,
             tool_registry=registry,
-            max_tool_rounds=8,
-            max_tool_calls=12
+            max_tool_rounds=4,
+            max_tool_calls=5
         )
 
         conversation = RobotConversation(agent)
