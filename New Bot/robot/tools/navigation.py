@@ -57,9 +57,6 @@ class NavigationController:
         with self._motion_lock:
             if self._cancel.is_set():
                 return False
-            if command == self._last_command:
-                return True
-
             result = self.movement.move(
                 linear=command[0],
                 angular=command[1],
