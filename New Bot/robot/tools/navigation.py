@@ -7,9 +7,13 @@ from perception.spatial import box_iou
 
 OBSERVATION_DELAY = 0.08
 TARGET_LOST_GRACE = 1.0
+TARGET_LOSS_MOTION_GRACE = 0.25
 FLORENCE_RETRY_INTERVAL = 5.0
 MAX_LINEAR_SPEED = 1.0
-MAX_ANGULAR_SPEED = 1.0
+MAX_ANGULAR_SPEED = 0.25
+STEERING_GAIN = 0.9
+STEERING_SMOOTHING = 0.35
+STEERING_DEADBAND = 0.04
 
 
 class NavigationController:
@@ -39,6 +43,7 @@ class NavigationController:
         self._generation = 0
         self._last_command = None
         self._last_command_time = 0.0
+        self._steering_angular = 0.0
         self._status = {
             "active": False,
             "behavior": "idle",
@@ -185,12 +190,25 @@ class NavigationController:
 
     def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
-        turn_speed = MAX_ANGULAR_SPEED
         linear_speed = MAX_LINEAR_SPEED
 
-        if abs(error) > self.center_tolerance:
-            angular = -turn_speed if error > 0 else turn_speed
-            return self._command_move(0.0, angular, generation)
+        # Use proportional, smoothed steering while continuing forward. A
+        # bounded angular command avoids full-speed pivot turns that rotate
+        # the camera away from the target and trigger repeated reacquisition.
+        if abs(error) <= STEERING_DEADBAND:
+            desired_angular = 0.0
+        else:
+            desired_angular = max(
+                -MAX_ANGULAR_SPEED,
+                min(MAX_ANGULAR_SPEED, -error * STEERING_GAIN)
+            )
+        angular = (
+            self._steering_angular * (1.0 - STEERING_SMOOTHING)
+            + desired_angular * STEERING_SMOOTHING
+        )
+        if abs(angular) < 0.015:
+            angular = 0.0
+        self._steering_angular = angular
 
         desired_area = (
             self.follow_area if behavior == "follow" else self.close_area
@@ -209,7 +227,7 @@ class NavigationController:
             self._stop_motion(generation=generation)
             return True
 
-        return self._command_move(linear_speed, 0.0, generation)
+        return self._command_move(linear_speed, angular, generation)
 
     def navigate(self, target, behavior="approach", max_steps=None):
         target = str(target).strip()
@@ -227,6 +245,7 @@ class NavigationController:
         self._generation += 1
         generation = self._generation
         self._cancel.clear()
+        self._steering_angular = 0.0
         self._active.set()
 
         try:
@@ -456,6 +475,10 @@ class NavigationController:
                     self._stop_motion(generation=generation)
 
                     lost_for = now - last_seen
+                    # Keep the last gentle command only through a very short
+                    # camera/tracker dropout. Then stop while reacquiring.
+                    if lost_for >= TARGET_LOSS_MOTION_GRACE:
+                        self._stop_motion(generation=generation)
                     if lost_for >= TARGET_LOST_GRACE:
                         self._set_status(
                             state="searching",
