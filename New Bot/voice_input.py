@@ -1,0 +1,137 @@
+"""Wake-word voice input from the Android IP Webcam audio stream.
+
+Requires ffmpeg on PATH and the Vosk small English model. Audio remains local:
+the phone streams to this computer and Vosk performs recognition offline.
+"""
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+
+class IpWebcamVoiceInput:
+    def __init__(
+        self,
+        audio_url,
+        model_path,
+        wake_phrase="hey robot",
+        on_command=None,
+    ):
+        self.audio_url = audio_url
+        self.model_path = Path(model_path)
+        self.wake_phrase = wake_phrase.lower().strip()
+        self.on_command = on_command
+        self._thread = None
+        self._stop_event = threading.Event()
+        self._process = None
+
+    def start(self, on_command=None):
+        if on_command is not None:
+            self.on_command = on_command
+        if not self.audio_url:
+            print("[Voice] Disabled: no IP Webcam audio URL configured.")
+            return False
+        if not self.model_path.is_dir():
+            print(f"[Voice] Disabled: Vosk model not found at {self.model_path}")
+            print("       See New Bot/VOICE_INPUT.md for one-time setup.")
+            return False
+        if self._thread and self._thread.is_alive():
+            return True
+
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._listen_loop,
+            name="ip-webcam-voice",
+            daemon=True,
+        )
+        self._thread.start()
+        print(f"[Voice] Wake phrase enabled: '{self.wake_phrase}'.")
+        return True
+
+    def stop(self):
+        self._stop_event.set()
+        process = self._process
+        if process and process.poll() is None:
+            process.terminate()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+
+    def _listen_loop(self):
+        try:
+            from vosk import KaldiRecognizer, Model
+        except ImportError:
+            print("[Voice] Disabled: install dependencies with pip install -r requirements.txt")
+            return
+
+        try:
+            model = Model(str(self.model_path))
+        except Exception as error:
+            print(f"[Voice] Could not load Vosk model: {error}")
+            return
+
+        while not self._stop_event.is_set():
+            try:
+                self._stream_session(model, KaldiRecognizer)
+            except Exception as error:
+                if not self._stop_event.is_set():
+                    print(f"\n[Voice] Audio stream unavailable: {error}")
+                    print("[Voice] Retrying in 3 seconds...")
+                    self._stop_event.wait(3)
+
+    def _stream_session(self, model, recognizer_type):
+        command = [
+            "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-i", self.audio_url,
+            "-vn", "-f", "s16le", "-acodec", "pcm_s16le",
+            "-ar", "16000", "-ac", "1", "pipe:1",
+        ]
+        self._process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+
+        wake_recognizer = recognizer_type(
+            model, 16000, json.dumps([self.wake_phrase, "[unk]"])
+        )
+        command_recognizer = None
+        print("[Voice] Listening for wake phrase...")
+
+        try:
+            while not self._stop_event.is_set():
+                audio = self._process.stdout.read(4000)
+                if not audio:
+                    raise RuntimeError("IP Webcam audio stream ended")
+
+                if command_recognizer is None:
+                    if wake_recognizer.AcceptWaveform(audio):
+                        heard = json.loads(wake_recognizer.Result()).get("text", "")
+                    else:
+                        heard = json.loads(wake_recognizer.PartialResult()).get("partial", "")
+
+                    if self.wake_phrase in heard.lower():
+                        command_recognizer = recognizer_type(model, 16000)
+                        print("\n[Voice] Wake phrase detected. Say your command.")
+                    continue
+
+                if command_recognizer.AcceptWaveform(audio):
+                    text = json.loads(command_recognizer.Result()).get("text", "").strip()
+                    if text and self.on_command:
+                        self.on_command(text)
+                        print(f"\n[Voice] Heard: {text}")
+                        print("[Voice] Listening for wake phrase...")
+                    command_recognizer = None
+                    wake_recognizer = recognizer_type(
+                        model, 16000, json.dumps([self.wake_phrase, "[unk]"])
+                    )
+        finally:
+            if self._process and self._process.poll() is None:
+                self._process.terminate()
+                try:
+                    self._process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    self._process.kill()
+            self._process = None
