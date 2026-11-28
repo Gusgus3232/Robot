@@ -49,6 +49,7 @@ class PerceptionRuntime:
         self._tracked_cache = {}
         self._fast_perception = None
         self._fast_ready = threading.Event()
+        self._fast_frame_ready = threading.Event()
         self._fast_error = None
         self._fast_inference_time = None
         self._fast_fps = None
@@ -128,6 +129,8 @@ class PerceptionRuntime:
             try:
                 result = self._fast_perception.process(observation["image"])
                 self._hybrid.update_fast(result.get("objects", []))
+                self._fast_error = None
+                self._fast_frame_ready.set()
                 self._fast_inference_time = result.get("inference_time")
                 self._fast_fps = result.get("inference_fps")
                 self._fast_last_timestamp = timestamp
@@ -152,8 +155,14 @@ class PerceptionRuntime:
             }
 
     def wait_for_fast_model(self, timeout=120.0):
-        ready = self._fast_ready.wait(timeout=max(0.0, float(timeout)))
-        return ready and self._fast_error is None
+        timeout = max(0.0, float(timeout))
+        started = time.monotonic()
+        if not self._fast_ready.wait(timeout=timeout):
+            return False
+        if self._fast_error is not None:
+            return False
+        remaining = max(0.0, timeout - (time.monotonic() - started))
+        return self._fast_frame_ready.wait(timeout=remaining) and self._fast_error is None
 
     def get_fast_objects(self):
         return self._hybrid.get_objects()
@@ -171,7 +180,11 @@ class PerceptionRuntime:
             "frame_age_seconds": age,
             "error": self._error,
             "fast_model_loaded": self._fast_perception is not None,
-            "fast_model_ready": self._fast_ready.is_set() and self._fast_error is None,
+            "fast_model_ready": (
+                self._fast_ready.is_set()
+                and self._fast_frame_ready.is_set()
+                and self._fast_error is None
+            ),
             "fast_model_error": self._fast_error,
             "fast_inference_seconds": self._fast_inference_time,
             "fast_inference_fps": self._fast_fps,
@@ -253,6 +266,8 @@ class PerceptionRuntime:
 
         if not self._fast_ready.is_set():
             self._fast_ready.wait(timeout=30.0)
+        if self._fast_ready.is_set() and self._fast_error is None:
+            self._fast_frame_ready.wait(timeout=5.0)
 
         frame = self.get_latest_frame()
         if frame is None:
