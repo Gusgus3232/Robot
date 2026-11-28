@@ -4,7 +4,7 @@ Requires ffmpeg on PATH and the Vosk small English model. Audio remains local:
 the phone streams to this computer and Vosk performs recognition offline.
 """
 import json
-import os
+import shutil
 import subprocess
 import threading
 import time
@@ -36,6 +36,15 @@ class IpWebcamVoiceInput:
         if not self.model_path.is_dir():
             print(f"[Voice] Disabled: Vosk model not found at {self.model_path}")
             print("       See New Bot/VOICE_INPUT.md for one-time setup.")
+            return False
+        if shutil.which("ffmpeg") is None:
+            print("[Voice] Disabled: FFmpeg was not found on PATH.")
+            print("       See New Bot/VOICE_INPUT.md for one-time setup.")
+            return False
+        try:
+            import vosk  # noqa: F401
+        except ImportError:
+            print("[Voice] Disabled: install dependencies with pip install -r requirements.txt")
             return False
         if self._thread and self._thread.is_alive():
             return True
