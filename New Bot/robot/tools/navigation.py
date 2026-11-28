@@ -229,6 +229,8 @@ class NavigationController:
                         state="target_lost",
                         message=f"Lost {target}. Motors remain stopped."
                     )
+                    if behavior == "approach":
+                        return
                 time.sleep(OBSERVATION_DELAY)
                 continue
 
