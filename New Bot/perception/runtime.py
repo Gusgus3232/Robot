@@ -90,6 +90,11 @@ class PerceptionRuntime:
         )
         self._fast_thread.start()
 
+        # Florence's first load is expensive. Warm it concurrently with the
+        # fast detector so open-vocabulary requests do not pay model startup
+        # latency after the robot has already been asked to move.
+        self._hybrid.preload_florence()
+
         self._tracking_thread = threading.Thread(
             target=self._tracking_loop,
             name="robot-optical-flow-tracker",
