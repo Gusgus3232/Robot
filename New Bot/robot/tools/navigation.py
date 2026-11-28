@@ -1,12 +1,13 @@
 import threading
 import time
+import traceback
 
 from perception.spatial import box_iou
 
 
-
 OBSERVATION_DELAY = 0.08
 NAVIGATION_PULSE_SECONDS = 0.35
+NAVIGATION_COMMAND_INTERVAL = 0.25
 TARGET_LOST_GRACE = 1.0
 FLORENCE_RETRY_INTERVAL = 5.0
 MAX_FAST_DETECTION_AGE = 2.5
@@ -40,6 +41,7 @@ class NavigationController:
         self._worker = None
         self._generation = 0
         self._last_command = None
+        self._last_command_time = 0.0
         self._status = {
             "active": False,
             "behavior": "idle",
@@ -63,16 +65,35 @@ class NavigationController:
             if self._cancel.is_set() or generation != self._generation:
                 return False
 
-            # This deliberately uses the exact same MovementTools -> shared
-            # MotionController path as manual movement and sequences.
-            # A short timed command expires automatically while perception
-            # processes the next frame; no direct BLE/drive access is used.
-            self.movement.move(
-                linear=command[0],
-                angular=command[1],
-                duration=NAVIGATION_PULSE_SECONDS
-            )
+            now = time.monotonic()
+            # Navigation observes faster than it needs to send motor commands.
+            # Refresh an unchanged timed pulse at a controlled cadence instead
+            # of flooding the shared controller/BLE link on every camera frame.
+            if (
+                command == self._last_command
+                and now - self._last_command_time < NAVIGATION_COMMAND_INTERVAL
+            ):
+                return True
+
+            try:
+                # Keep the exact same MovementTools -> MotionController path
+                # used by manual movement and deterministic sequences.
+                self.movement.move(
+                    linear=command[0],
+                    angular=command[1],
+                    duration=NAVIGATION_PULSE_SECONDS
+                )
+            except Exception as error:
+                print(
+                    f"[NAV] Movement command failed "
+                    f"(linear={command[0]:.2f}, angular={command[1]:.2f}): "
+                    f"{type(error).__name__}: {error}",
+                    flush=True
+                )
+                raise
+
             self._last_command = command
+            self._last_command_time = time.monotonic()
             print(
                 f"[NAV] Movement pulse: "
                 f"linear={command[0]:.2f}, angular={command[1]:.2f}, "
@@ -88,6 +109,7 @@ class NavigationController:
                 return True
             self.movement.stop()
             self._last_command = None
+            self._last_command_time = 0.0
             print("[NAV] Motors stopped through shared motion controller.")
             return True
 
@@ -131,7 +153,7 @@ class NavigationController:
             )
         )
 
-    def _find_target(self, target, width, height, allow_florence):
+    def _find_target(self, target, width, height, allow_florence, previous_box=None):
         detections = self.perception.find_target(
             target,
             allow_florence=allow_florence
@@ -140,12 +162,10 @@ class NavigationController:
             self._normalize_detection(detection, width, height)
             for detection in detections
         ]
-        return self._select_target(normalized)
+        return self._select_target(normalized, previous_box=previous_box)
 
     def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
-        # Use the full normalized output range for all visual navigation.
-        # MotionController remains the sole owner and clamps to [-1.0, 1.0].
         turn_speed = MAX_ANGULAR_SPEED
         linear_speed = MAX_LINEAR_SPEED
 
@@ -190,12 +210,11 @@ class NavigationController:
         self._cancel.clear()
         self._active.set()
 
-        # Replacing a previous manual command or sequence is done through
-        # the same MotionController used by every other movement operation.
         try:
             with self._motion_lock:
                 self.movement.stop()
                 self._last_command = None
+                self._last_command_time = 0.0
         except Exception as error:
             self._active.clear()
             return {"success": False, "message": f"Could not take motion control: {error}"}
@@ -227,13 +246,23 @@ class NavigationController:
         try:
             self._navigation_loop(target, behavior, max_steps, generation)
         except Exception as error:
-            print(f"[NAV] Navigation error: {error}")
+            message = f"{type(error).__name__}: {error}"
+            print(f"[NAV] Navigation error: {message}", flush=True)
+            traceback.print_exc()
             if generation == self._generation:
-                self._set_status(state="error", message=str(error))
+                self._set_status(state="error", message=message)
         finally:
             # An obsolete worker must never stop a newer manual command or
             # sequence after the user has cancelled/replaced visual navigation.
-            self._stop_motion(force=True, generation=generation)
+            try:
+                self._stop_motion(force=True, generation=generation)
+            except Exception as stop_error:
+                print(
+                    f"[NAV] Cleanup stop failed: "
+                    f"{type(stop_error).__name__}: {stop_error}",
+                    flush=True
+                )
+                traceback.print_exc()
             if generation == self._generation:
                 target_id = self.get_status().get("target_id")
                 if target_id is not None:
@@ -252,7 +281,10 @@ class NavigationController:
     def _navigation_loop(self, target, behavior, max_steps, generation):
         if self._cancel.is_set() or generation != self._generation:
             return
-        self._set_status(state="loading_perception", message="Waiting for fast object detector.")
+        self._set_status(
+            state="loading_perception",
+            message="Waiting for fast object detector."
+        )
         ready = self.perception.wait_for_fast_model(timeout=120.0)
         if self._cancel.is_set() or generation != self._generation:
             return
@@ -294,7 +326,6 @@ class NavigationController:
 
         target_id = target_object.get("id")
         tracking = self.perception.start_tracking(target_object)
-        previous_box = list(target_object["box"])
         last_seen = time.monotonic()
         last_florence_attempt = last_seen
         step = 0
@@ -310,7 +341,10 @@ class NavigationController:
             f"using {target_object.get('source', 'unknown')}."
         )
         if not tracking:
-            print("[NAV] Optical-flow initialization failed; using fast detector reacquisition.")
+            print(
+                "[NAV] Optical-flow initialization failed; "
+                "will steer from fresh fast detections."
+            )
 
         while not self._cancel.is_set() and generation == self._generation:
             perception_status = self.perception.get_status()
@@ -323,7 +357,10 @@ class NavigationController:
                 self._stop_motion(generation=generation)
                 self._set_status(
                     state="error",
-                    message="Fast detector data is unavailable or stale; navigation stopped."
+                    message=(
+                        "Fast detector data is unavailable or stale "
+                        f"(age={fast_age!r}s); navigation stopped."
+                    )
                 )
                 return
 
@@ -343,86 +380,116 @@ class NavigationController:
             if self._cancel.is_set() or generation != self._generation:
                 return
 
+            tracking_source = "optical_flow"
             if tracked is None:
-                self._stop_motion(generation=generation)
-                now = time.monotonic()
-                if now - last_seen >= TARGET_LOST_GRACE:
-                    self._set_status(
-                        state="target_lost",
-                        message=f"Lost visual lock on {target}; motors are stopped."
-                    )
-
-                # RT-DETR is the first reacquisition path. If optical flow
-                # cannot initialize (for example, a smooth cup surface), use
-                # each fresh RT-DETR box directly rather than getting stuck.
-                allow_florence = (
-                    now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
-                    or (
-                        behavior == "approach"
-                        and now - last_seen >= TARGET_LOST_GRACE
-                    )
-                )
+                # A failed flow update is not treated as loss of the object.
+                # First reacquire from the fast detector, matching by overlap
+                # with the previous box so another same-class object is less
+                # likely to steal the navigation target.
                 candidate = self._find_target(
                     target,
                     width,
                     height,
-                    allow_florence=allow_florence
+                    allow_florence=False,
+                    previous_box=target_object.get("box")
                 )
-                if allow_florence:
-                    last_florence_attempt = now
 
                 if self._cancel.is_set() or generation != self._generation:
                     return
 
                 if candidate is not None:
-                    if target_id is not None:
+                    if target_id is not None and tracking:
                         self.perception.stop_tracking(target_id)
                     target_object = candidate
                     target_id = candidate.get("id")
                     tracking = self.perception.start_tracking(candidate)
-                    previous_box = list(candidate["box"])
-                    last_seen = now
+                    last_seen = time.monotonic()
+                    tracking_source = (
+                        "optical_flow" if tracking
+                        else candidate.get("source", "rtdetr_bytetrack")
+                    )
                     self._set_status(
                         state="tracking",
                         message=f"Reacquired {candidate.get('label', target)}.",
-                        perception_source=(
-                            "optical_flow" if tracking else candidate.get("source")
-                        ),
+                        perception_source=tracking_source,
                         target_id=target_id
                     )
                     print(
-                        f"[NAV] Reacquired target via "
-                        f"{'optical_flow' if tracking else candidate.get('source')}."
+                        f"[NAV] Reacquired target using {tracking_source}."
                     )
-                    if tracking:
-                        time.sleep(OBSERVATION_DELAY)
-                        continue
-                    # Flow tracker has insufficient features: proceed with
-                    # this fresh detector box and retry on the next frame.
+                    # If flow cannot initialize, this fresh detector box is
+                    # still valid for steering in this iteration.
                     tracked = candidate
                 else:
-                    if behavior == "approach" and now - last_seen >= TARGET_LOST_GRACE:
+                    now = time.monotonic()
+                    self._stop_motion(generation=generation)
+                    if now - last_seen >= TARGET_LOST_GRACE:
                         self._set_status(
-                            state="target_lost",
-                            message=f"Could not reacquire {target}; approach stopped."
+                            state="searching",
+                            message=(
+                                f"Temporarily lost {target}; searching with "
+                                "RT-DETR before using Florence-2."
+                            )
                         )
-                        return
 
-                    time.sleep(OBSERVATION_DELAY)
-                    continue
+                    allow_florence = (
+                        now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
+                        or (
+                            behavior == "approach"
+                            and now - last_seen >= TARGET_LOST_GRACE
+                        )
+                    )
+                    if allow_florence:
+                        candidate = self._find_target(
+                            target,
+                            width,
+                            height,
+                            allow_florence=True,
+                            previous_box=target_object.get("box")
+                        )
+                        last_florence_attempt = time.monotonic()
+                        if candidate is not None:
+                            target_object = candidate
+                            target_id = candidate.get("id")
+                            tracking = self.perception.start_tracking(candidate)
+                            last_seen = time.monotonic()
+                            tracking_source = (
+                                "optical_flow" if tracking
+                                else candidate.get("source", "florence2")
+                            )
+                            self._set_status(
+                                state="tracking",
+                                message=f"Reacquired {candidate.get('label', target)}.",
+                                perception_source=tracking_source,
+                                target_id=target_id
+                            )
+                            print(
+                                f"[NAV] Reacquired target using {tracking_source}."
+                            )
+                            tracked = candidate
+
+                    if tracked is None:
+                        if (
+                            behavior == "approach"
+                            and time.monotonic() - last_seen >= TARGET_LOST_GRACE
+                        ):
+                            self._set_status(
+                                state="target_lost",
+                                message=f"Could not reacquire {target}; approach stopped."
+                            )
+                            return
+                        time.sleep(OBSERVATION_DELAY)
+                        continue
 
             last_seen = time.monotonic()
             target_object = self._normalize_detection(tracked, width, height)
-            previous_box = list(target_object["box"])
-
             self._set_status(
                 state="tracking",
-                message=f"Tracking {target_object.get('label', target)} with optical flow.",
-                perception_source="optical_flow",
+                message=f"Tracking {target_object.get('label', target)}.",
+                perception_source=tracking_source,
                 target_area=round(target_object["area_ratio"], 4),
                 target_horizontal=round(target_object["center"][0], 3)
             )
-
 
             if not self._steer_or_advance(target_object, behavior, generation):
                 if behavior == "approach":
