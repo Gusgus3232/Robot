@@ -16,13 +16,13 @@ class HybridPerception:
             thread_name_prefix="Florence"
         )
 
-        # Florence is not initialized at startup.
+        # Florence is initialized asynchronously by PerceptionRuntime.start().
         self.florence_system = None
         self.florence_lock = threading.Lock()
 
         print("Hybrid perception ready.")
         print("RT-DETR: continuous")
-        print("Florence-2: on-demand only")
+        print("Florence-2: background preload + on-demand detection")
 
     def update_fast(self, detections):
         return self.world.update_fast(detections)
