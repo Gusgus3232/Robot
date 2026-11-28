@@ -10,6 +10,7 @@ OBSTACLE_QUERY = (
 )
 
 OBSERVATION_DELAY = 0.15
+NAVIGATION_PULSE_SECONDS = 0.35
 TARGET_LOST_GRACE = 1.0
 
 
@@ -71,9 +72,14 @@ class NavigationController:
         with self._motion_lock:
             if self._cancel.is_set():
                 return False
-            if command == self._last_command:
-                return True
-            self.movement.move(linear=command[0], angular=command[1])
+            # Bound each movement burst because visual inference can take
+            # seconds. The motor controller stops the pulse while the next
+            # camera observation is processed.
+            self.movement.move(
+                linear=command[0],
+                angular=command[1],
+                duration=NAVIGATION_PULSE_SECONDS
+            )
             self._last_command = command
             print(
                 f"[NAV] Movement command: "
