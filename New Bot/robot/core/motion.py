@@ -190,7 +190,11 @@ class MotionController:
                 "status": "Movement sequence completed and motors stopped."
             }
         except asyncio.CancelledError:
-            raise
+            return {
+                "success": False,
+                "completed_steps": completed,
+                "status": "Movement sequence cancelled by a newer command or stop."
+            }
 
     async def stop(self, owner=None):
         current = asyncio.current_task()
