@@ -62,8 +62,8 @@ class RobotAgent:
             message = self._perception_response(result)
             return self._record_tool_result(user_text, result, message)
 
-        # Object approach and follow commands are physical actions too.
-        # Parse them before the LLM so spoken target phrases remain reliable.
+        # Hand clear visual goals to the autonomous planner. This only starts
+        # the goal loop; the AI itself chooses perception and movement actions.
         visual_navigation = self.router.parse_explicit_navigation(
             user_text, set(self.tools.list_tools())
         )
