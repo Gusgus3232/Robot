@@ -82,7 +82,10 @@ class BleMakeblockDrive(DriveInterface):
             raise RuntimeError("FFE3 does not support writing.")
 
         await self.client.start_notify(notify_characteristic, self._notification_handler)
-        print("[BLE] Connected successfully.")
+        pong = await self._send("PING")
+        if pong != "OK PONG":
+            raise RuntimeError(f"Unexpected motor-controller handshake: {pong}")
+        print("[BLE] Connected; firmware protocol handshake passed.")
 
     def _notification_handler(self, sender, data):
         self._rx_buffer += data.decode("utf-8", errors="replace")
@@ -172,6 +175,8 @@ class BleMakeblockDrive(DriveInterface):
             f"motor outputs left={left_motor} right={right_motor}"
         )
         reply = await self._send(f"DRIVE {left_motor} {right_motor}")
+        if not reply.startswith("OK DRIVE ACCEPTED "):
+            raise RuntimeError(f"Unexpected DRIVE acknowledgement: {reply}")
         return {
             "accepted": True,
             "reply": reply,
@@ -183,6 +188,8 @@ class BleMakeblockDrive(DriveInterface):
     async def stop(self):
         if self.client and self.client.is_connected:
             reply = await self._send("STOP")
+            if reply != "OK STOP":
+                raise RuntimeError(f"Unexpected STOP acknowledgement: {reply}")
             return {"accepted": True, "reply": reply}
         raise RuntimeError("Cannot stop: BLE is disconnected.")
 
