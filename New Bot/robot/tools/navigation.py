@@ -14,6 +14,7 @@ OBSERVATION_DELAY = 0.08
 NAVIGATION_PULSE_SECONDS = 0.35
 TARGET_LOST_GRACE = 1.0
 FLORENCE_RETRY_INTERVAL = 5.0
+MAX_FAST_DETECTION_AGE = 2.5
 
 
 class NavigationController:
@@ -341,6 +342,20 @@ class NavigationController:
             print("[NAV] Optical-flow initialization failed; using fast detector reacquisition.")
 
         while not self._cancel.is_set() and generation == self._generation:
+            perception_status = self.perception.get_status()
+            fast_age = perception_status.get("fast_detection_age_seconds")
+            if (
+                not perception_status.get("fast_model_ready")
+                or fast_age is None
+                or fast_age > MAX_FAST_DETECTION_AGE
+            ):
+                self._stop_motion(generation=generation)
+                self._set_status(
+                    state="error",
+                    message="Fast detector data is unavailable or stale; navigation stopped."
+                )
+                return
+
             if step_limit is not None and step >= step_limit:
                 self._stop_motion(generation=generation)
                 self._set_status(
