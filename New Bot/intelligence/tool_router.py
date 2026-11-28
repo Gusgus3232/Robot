@@ -14,11 +14,11 @@ class ToolRouter:
         text = user_text.lower().strip()
         if not text:
             return None
-        if re.match(r"^(what|why|how|when|where|explain|describe)\\b", text):
+        if re.match(r"^(what|why|how|when|where|explain|describe)\b", text):
             return None
         if re.search(
-            r"\\b(don't|do not|never|avoid)\\b.{0,24}"
-            r"\\b(move|drive|go|turn|spin|rotate|reverse|forward|backward)\\b",
+            r"\b(don't|do not|never|avoid)\b.{0,24}"
+            r"\b(move|drive|go|turn|spin|rotate|reverse|forward|backward)\b",
             text
         ):
             return None
@@ -45,9 +45,9 @@ class ToolRouter:
             raise ValueError("Movement duration must be greater than zero.")
 
         speed = 0.50
-        if re.search(r"\\b(slow|slowly|carefully|gentle)\\b", text):
+        if re.search(r"\b(slow|slowly|carefully|gentle)\b", text):
             speed = 0.30
-        elif re.search(r"\\b(fast|quickly|full speed)\\b", text):
+        elif re.search(r"\b(fast|quickly|full speed)\b", text):
             speed = 0.75
 
         if re.search(r"\b(spin|rotate|旋转)\b", text):
