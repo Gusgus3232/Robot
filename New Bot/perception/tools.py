@@ -92,10 +92,12 @@ class VisualTrackingTools:
                 },
             }
 
+        metrics = _visual_metrics(selected)
         with self._lock:
             self._sessions[tracking_id] = {
                 "target": target,
                 "label": selected.get("label", target),
+                "last_observation": metrics,
             }
 
         return {
@@ -104,7 +106,7 @@ class VisualTrackingTools:
             "target": selected.get("label", target),
             "source": selected.get("source"),
             "visible": True,
-            **_visual_metrics(selected),
+            **metrics,
         }
 
     def get(self, tracking_id):
@@ -124,18 +126,24 @@ class VisualTrackingTools:
                 "tracking_id": tracking_id,
                 "target": session["target"],
                 "visible": False,
-                "message": "The tracker currently cannot see the target. Reacquire or search.",
+                "last_known_observation": session.get("last_observation"),
+                "message": "The tracker currently cannot see the target. Use its last known position to choose a search strategy or reacquire it.",
             }
 
         observation = self.runtime.get_observation()
         frame = observation["image"] if observation else None
+        metrics = _visual_metrics(tracked, frame)
+        with self._lock:
+            current = self._sessions.get(tracking_id)
+            if current is not None:
+                current["last_observation"] = metrics
         return {
             "success": True,
             "tracking_id": tracking_id,
             "target": tracked.get("label", session["label"]),
             "source": tracked.get("source", "optical_flow"),
             "visible": True,
-            **_visual_metrics(tracked, frame),
+            **metrics,
         }
 
     def stop(self, tracking_id):
