@@ -352,6 +352,7 @@ class NavigationController:
         tracking = self.perception.start_tracking(target_object)
         last_seen = time.monotonic()
         last_florence_attempt = last_seen
+        florence_attempted_during_loss = False
         step = 0
 
         self._set_status(
@@ -425,6 +426,7 @@ class NavigationController:
                     tracking = self.perception.start_tracking(candidate)
                     tracked = candidate
                     last_seen = time.monotonic()
+                    florence_attempted_during_loss = False
                     source = (
                         "optical_flow" if tracking
                         else candidate.get("source", "rtdetr_bytetrack")
@@ -455,6 +457,7 @@ class NavigationController:
                         or (
                             behavior == "approach"
                             and lost_for >= TARGET_LOST_GRACE
+                            and not florence_attempted_during_loss
                         )
                     )
                     if should_try_florence:
@@ -467,6 +470,7 @@ class NavigationController:
                             previous_id=target_object.get("id")
                         )
                         last_florence_attempt = time.monotonic()
+                        florence_attempted_during_loss = True
                         if candidate is not None:
                             candidate["_tracking_id"] = target_id
                             target_object = candidate
