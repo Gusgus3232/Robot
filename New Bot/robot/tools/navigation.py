@@ -8,8 +8,6 @@ from perception.spatial import box_iou
 OBSERVATION_DELAY = 0.08
 TARGET_LOST_GRACE = 1.0
 TARGET_LOSS_MOTION_GRACE = 0.25
-FLORENCE_RETRY_INTERVAL = 5.0
-FLORENCE_RECHECK_INTERVAL = 3.0
 MAX_LINEAR_SPEED = 1.0
 MAX_ANGULAR_SPEED = 0.25
 STEERING_GAIN = 0.9
@@ -18,7 +16,7 @@ STEERING_DEADBAND = 0.04
 
 
 class NavigationController:
-    """Visual approach/follow using hybrid perception and the shared motion API."""
+    """Visual approach/follow using YOLOE + ByteTrack and shared motion API."""
 
     def __init__(
         self,
@@ -172,14 +170,8 @@ class NavigationController:
             return None
         return ranked[0]
 
-    def _find_target(
-        self, target, width, height, allow_florence,
-        previous_box=None, previous_id=None
-    ):
-        detections = self.perception.find_target(
-            target,
-            allow_florence=allow_florence
-        )
+    def _find_target(self, target, width, height, previous_box=None, previous_id=None):
+        detections = self.perception.find_target(target)
         normalized = [
             self._normalize_detection(detection, width, height)
             for detection in detections
@@ -378,26 +370,20 @@ class NavigationController:
 
         self._set_status(
             state="loading_perception",
-            message="Waiting for the fast object detector."
+            message="Waiting for YOLOE + ByteTrack."
         )
         if not self.perception.wait_for_fast_model(timeout=120.0):
             status = self.perception.get_status()
             error = status.get("fast_model_error")
             self._set_status(
                 state="error",
-                message=(
-                    "Fast object detector is unavailable. "
-                    f"{error or 'No detector result was produced.'}"
-                )
+                message=f"YOLOE is unavailable: {error or 'No detector result was produced.'}"
             )
             return
 
         observation = self.perception.get_observation()
         if observation is None:
-            self._set_status(
-                state="error",
-                message="Camera frame unavailable."
-            )
+            self._set_status(state="error", message="Camera frame unavailable.")
             return
 
         height, width = observation["image"].shape[:2]
@@ -408,70 +394,61 @@ class NavigationController:
         print(f"[NAV] {behavior.title()} target: {target}")
         self._set_status(
             state="searching",
-            message=f"Searching for {target}: fast detector first, Florence fallback."
+            message=f"Searching for {target} with YOLOE + ByteTrack."
         )
 
-        target_object = self._find_target(
-            target, width, height, allow_florence=True
-        )
+        target_object = self._find_target(target, width, height)
         if self._cancel.is_set() or generation != self._generation:
             return
         if target_object is None:
             self._set_status(
                 state="target_not_found",
-                message=f"Could not find {target} with the fast detector or Florence-2."
+                message=f"YOLOE did not detect {target}."
             )
             return
 
-        # Navigation owns its own stable identity. It does not reuse the
-        # world-model ID or the detector's ByteTrack ID as tracker identity.
+        # This session ID is local to navigation. The actual per-frame object
+        # identity comes from YOLOE's ByteTrack ID and is refreshed every frame.
         target_id = f"navigation-{generation}"
         target_object["_tracking_id"] = target_id
-        target_object["_detector_id"] = (
-            target_object.get("id")
-            if target_object.get("source") == "yoloe_bytetrack"
-            else None
-        )
-        tracking = self.perception.start_tracking(target_object)
-        last_seen = time.monotonic()
-        last_florence_attempt = last_seen
-        florence_attempted_during_loss = False
-        # Re-anchor the optical-flow box from the continuously updated YOLOE
-        # scene detections. This reuses an existing snapshot; no second model
-        # inference or blocking Florence request is added to the drive loop.
-        next_detector_reanchor = last_seen + 1.0
-        step = 0
+        target_object["_tracking_query"] = target
+        if not self.perception.start_tracking(target_object):
+            self._set_status(
+                state="error",
+                message="YOLOE detected the target but did not provide a usable ByteTrack identity."
+            )
+            return
 
+        last_seen = time.monotonic()
+        step = 0
         self._set_status(
             state="tracking",
-            message=f"Tracking {target_object.get('label', target)}.",
-            perception_source=target_object.get("source"),
+            message=f"Tracking {target_object.get('label', target)} with ByteTrack.",
+            perception_source="yoloe_bytetrack",
             target_id=target_id
         )
         print(
             f"[NAV] Acquired '{target_object.get('label', target)}' "
-            f"using {target_object.get('source', 'unknown')}."
+            f"with YOLOE + ByteTrack (track {target_object.get('id')})."
         )
-        if not tracking:
-            print(
-                "[NAV] Optical-flow initialization failed; "
-                "navigation will use fresh detector reacquisition."
-            )
 
         while not self._cancel.is_set() and generation == self._generation:
             camera_status = self.perception.get_status()
             frame_age = camera_status.get("frame_age_seconds")
+            detection_age = camera_status.get("fast_detection_age_seconds")
             if (
                 not camera_status.get("running")
                 or frame_age is None
                 or frame_age > 1.5
+                or detection_age is None
+                or detection_age > 1.0
             ):
                 self._stop_motion(generation=generation)
                 self._set_status(
                     state="error",
                     message=(
-                        "Camera observations are unavailable or stale "
-                        f"(frame age={frame_age!r}s); navigation stopped."
+                        "Camera or YOLOE observations are unavailable or stale "
+                        f"(camera={frame_age!r}s, detection={detection_age!r}s); navigation stopped."
                     )
                 )
                 return
@@ -485,173 +462,64 @@ class NavigationController:
                 return
             step += 1
 
-            tracked = (
-                self.perception.get_tracked_target(target_id)
-                if tracking else None
-            )
+            tracked = self.perception.get_tracked_target(target_id)
             if self._cancel.is_set() or generation != self._generation:
                 return
 
             now = time.monotonic()
-            if (
-                tracking
-                and tracked is not None
-                and now >= next_detector_reanchor
-            ):
-                reference_box = tracked.get(
-                    "box", target_object.get("box")
-                )
-                try:
-                    correction = self.perception.reanchor_tracking_from_fast(
-                        target_id, target, reference_box
-                    )
-                except Exception as error:
-                    correction = None
-                    print(
-                        f"[NAV] YOLOE re-anchor failed: "
-                        f"{type(error).__name__}: {error}"
-                    )
-
-                if correction is not None:
-                    correction["_detector_id"] = correction.get("id")
-                    target_object = correction
-                    tracked = correction
-                    last_seen = now
-                    self._set_status(
-                        state="tracking",
-                        message=f"YOLOE refreshed the tracked box for {target}.",
-                        perception_source="yoloe_bytetrack",
-                        target_id=target_id
-                    )
-                next_detector_reanchor = now + 1.0
-
             if tracked is None:
-                # Reacquisition is a fresh fast-detector query. The target
-                # tracker is restarted with the exact frame associated with
-                # that detector result.
                 candidate = self._find_target(
                     target,
                     width,
                     height,
-                    allow_florence=False,
                     previous_box=target_object.get("box"),
-                    previous_id=target_object.get("_detector_id")
+                    previous_id=target_object.get("id")
                 )
-                if self._cancel.is_set() or generation != self._generation:
-                    return
-
                 if candidate is not None:
                     candidate["_tracking_id"] = target_id
-                    candidate["_detector_id"] = (
-                        candidate.get("id")
-                        if candidate.get("source") == "yoloe_bytetrack"
-                        else None
-                    )
-                    target_object = candidate
-                    tracking = self.perception.start_tracking(candidate)
-                    tracked = candidate
-                    last_seen = time.monotonic()
-                    florence_attempted_during_loss = False
-                    source = (
-                        "optical_flow" if tracking
-                        else candidate.get("source", "yoloe_bytetrack")
-                    )
-                    self._set_status(
-                        state="tracking",
-                        message=f"Reacquired {candidate.get('label', target)}.",
-                        perception_source=source,
-                        target_id=target_id
-                    )
-                    print(f"[NAV] Reacquired target using {source}.")
-                else:
-                    now = time.monotonic()
-                    lost_for = now - last_seen
+                    candidate["_tracking_query"] = target
+                    if self.perception.start_tracking(candidate):
+                        target_object = candidate
+                        tracked = candidate
+                        last_seen = now
+                        self._set_status(
+                            state="tracking",
+                            message=f"Reacquired {candidate.get('label', target)} with ByteTrack.",
+                            perception_source="yoloe_bytetrack",
+                            target_id=target_id
+                        )
+                        print(
+                            f"[NAV] Reacquired target with ByteTrack "
+                            f"(track {candidate.get('id')})."
+                        )
 
-                    # Preserve the last gentle movement briefly during a
-                    # single-frame tracker dropout. Stop only after the
-                    # configured motion grace period has actually elapsed.
+                if tracked is None:
+                    lost_for = now - last_seen
                     if lost_for >= TARGET_LOSS_MOTION_GRACE:
                         self._stop_motion(generation=generation)
                     if lost_for >= TARGET_LOST_GRACE:
                         self._set_status(
                             state="searching",
-                            message=(
-                                f"Target {target} temporarily lost. "
-                                "Searching with YOLOE before Florence-2."
-                            )
+                            message=f"Target {target} is not currently detected; waiting for YOLOE to reacquire it."
                         )
-
-                    # Florence-origin targets often are not represented
-                    # by the fast detector. Give Florence one prompt
-                    # reacquisition attempt after the short loss grace for
-                    # BOTH approach and follow, rather than making follow
-                    # wait for the five-second periodic retry.
-                    should_try_florence = (
-                        (
-                            lost_for >= TARGET_LOST_GRACE
-                            and not florence_attempted_during_loss
+                    if (
+                        behavior == "approach"
+                        and lost_for >= TARGET_LOST_GRACE
+                    ):
+                        self._set_status(
+                            state="target_lost",
+                            message=f"Could not reacquire {target}; approach stopped."
                         )
-                        or now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
-                    )
-                    if should_try_florence:
-                        candidate = self._find_target(
-                            target,
-                            width,
-                            height,
-                            allow_florence=True,
-                            previous_box=target_object.get("box"),
-                            previous_id=target_object.get("_detector_id")
-                        )
-                        last_florence_attempt = time.monotonic()
-                        florence_attempted_during_loss = True
-                        if candidate is not None:
-                            candidate["_tracking_id"] = target_id
-                            candidate["_detector_id"] = (
-                                candidate.get("id")
-                                if candidate.get("source") == "yoloe_bytetrack"
-                                else None
-                            )
-                            target_object = candidate
-                            tracking = self.perception.start_tracking(candidate)
-                            tracked = candidate
-                            last_seen = time.monotonic()
-                            source = (
-                                "optical_flow" if tracking
-                                else candidate.get("source", "florence2")
-                            )
-                            self._set_status(
-                                state="tracking",
-                                message=f"Reacquired {candidate.get('label', target)}.",
-                                perception_source=source,
-                                target_id=target_id
-                            )
-                            print(f"[NAV] Reacquired target using {source}.")
+                        return
+                    time.sleep(OBSERVATION_DELAY)
+                    continue
 
-                    if tracked is None:
-                        if (
-                            behavior == "approach"
-                            and time.monotonic() - last_seen >= TARGET_LOST_GRACE
-                        ):
-                            self._set_status(
-                                state="target_lost",
-                                message=(
-                                    f"Could not reacquire {target}; "
-                                    "approach stopped."
-                                )
-                            )
-                            return
-                        time.sleep(OBSERVATION_DELAY)
-                        continue
-
-            last_seen = time.monotonic()
-            target_object = self._normalize_detection(
-                tracked, width, height
-            )
-            tracking_source = tracked.get("source", "optical_flow")
+            last_seen = now
+            target_object = self._normalize_detection(tracked, width, height)
             self._set_status(
                 state="tracking",
-                message=f"Tracking {target_object.get('label', target)}.",
-                perception_source=tracking_source,
+                message=f"Tracking {target_object.get('label', target)} with YOLOE + ByteTrack.",
+                perception_source="yoloe_bytetrack",
                 target_area=round(target_object["area_ratio"], 4),
                 target_horizontal=round(target_object["center"][0], 3)
             )
@@ -703,8 +571,8 @@ class NavigationTools:
             name="drive_toward_target",
             description=(
                 "Autonomously find a named visual target and drive toward it using "
-                "the existing fast detector, Florence fallback, optical-flow tracking, "
-                "and shared motor controller. The robot steers toward the target and "
+                "YOLOE + ByteTrack and the shared motor controller. The robot steers "
+                "toward the target and "
                 "stops when its apparent image area reaches stop_area_ratio. This is "
                 "one general target-navigation capability. Set maintain_target=true "
                 "when the goal requires keeping the target at a relatively stable visual "
