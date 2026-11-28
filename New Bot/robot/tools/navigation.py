@@ -621,9 +621,11 @@ class NavigationTools:
                 "the existing fast detector, Florence fallback, optical-flow tracking, "
                 "and shared motor controller. The robot steers toward the target and "
                 "stops when its apparent image area reaches stop_area_ratio. This is "
-                "one general target-navigation capability, not a fixed follow/approach "
-                "mode. Choose the target and stopping distance appropriate to the goal. "
-                "You may instead combine perception tools and move_robot yourself."
+                "one general target-navigation capability. Set maintain_target=true "
+                "when the goal requires keeping the target at a relatively stable visual "
+                "size; otherwise it stops when the selected size threshold is reached. "
+                "Choose the target and visual threshold appropriate to the goal. You may "
+                "instead combine perception tools and move_robot yourself."
             ),
             parameters={
                 "type": "object",
@@ -631,6 +633,10 @@ class NavigationTools:
                     "target": {
                         "type": "string",
                         "description": "The object or visual target to drive toward."
+                    },
+                    "maintain_target": {
+                        "type": "boolean",
+                        "description": "Keep tracking and adjust movement to maintain the target near the chosen apparent image size instead of ending when it is reached."
                     },
                     "stop_area_ratio": {
                         "type": "number",
@@ -660,10 +666,10 @@ class NavigationTools:
             handler=self.stop
         )
 
-    def drive_toward_target(self, target, stop_area_ratio=None):
+    def drive_toward_target(self, target, stop_area_ratio=None, maintain_target=False):
         return self.controller.navigate(
             target=target,
-            behavior="approach",
+            behavior="follow" if maintain_target else "approach",
             stop_area_ratio=stop_area_ratio
         )
 
