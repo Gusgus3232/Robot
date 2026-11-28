@@ -62,6 +62,27 @@ class RobotAgent:
             message = self._perception_response(result)
             return self._record_tool_result(user_text, result, message)
 
+        # Object approach and follow commands are physical actions too.
+        # Parse them before the LLM so spoken target phrases remain reliable.
+        visual_navigation = self.router.parse_explicit_navigation(
+            user_text, set(self.tools.list_tools())
+        )
+        if visual_navigation:
+            tool_name, arguments = visual_navigation
+            print(f"[Agent] Executing visual behavior: {tool_name} {arguments}")
+            result = self.tools.execute(tool_name, arguments)
+            print(f"[Agent] Tool result: {result}")
+            if not result.get("success"):
+                message = "I couldn't start visual navigation: " + str(result.get("error", "unknown error"))
+            else:
+                payload = result.get("result", {})
+                message = (
+                    f"{payload.get('behavior', 'Visual navigation').title()} "
+                    f"behavior started for {payload.get('target', arguments.get('target'))}. "
+                    "Say 'stop' to cancel it."
+                )
+            return self._record_tool_result(user_text, result, message)
+
         # Parse ordered movement steps deterministically when the user gives
         # an explicit sequence, so the LLM cannot reorder or invent parameters.
         explicit_sequence = self.router.parse_explicit_sequence(user_text)
@@ -88,6 +109,10 @@ class RobotAgent:
         if explicit:
             tool_name, arguments = explicit
             print(f"[Agent] Executing deterministic command: {tool_name} {arguments}")
+            if tool_name == "stop_robot" and "stop_navigation" in self.tools.list_tools():
+                navigation_result = self.tools.execute("stop_navigation", {})
+                print(f"[Agent] Navigation stop result: {navigation_result}")
+
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
 
