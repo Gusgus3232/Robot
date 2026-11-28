@@ -57,7 +57,10 @@ class IpWebcamVoiceInput:
             daemon=True,
         )
         self._thread.start()
-        print(f"[Voice] Wake phrase enabled: '{self.wake_phrase}'.")
+        print(
+            f"[Voice] Listener starting; wake phrase is '{self.wake_phrase}'. "
+            "If needed, the Vosk model will be installed automatically."
+        )
         return True
 
     def stop(self):
