@@ -164,11 +164,24 @@ class NavigationController:
             ),
             reverse=True
         )
-        # If several same-class objects are visible and none overlaps the
-        # last known target, do not silently switch navigation to another one.
-        if len(ranked) > 1 and box_iou(previous_box, ranked[0]["box"]) < 0.05:
+        # Do not silently switch to a different same-class object after a
+        # dropout. Require overlap or a reasonably nearby box center.
+        best = ranked[0]
+        overlap = box_iou(previous_box, best["box"])
+        px1, py1, px2, py2 = [float(value) for value in previous_box]
+        bx1, by1, bx2, by2 = [float(value) for value in best["box"]]
+        previous_diagonal = (
+            max(1.0, px2 - px1) ** 2 + max(1.0, py2 - py1) ** 2
+        ) ** 0.5
+        previous_center = ((px1 + px2) / 2.0, (py1 + py2) / 2.0)
+        best_center = ((bx1 + bx2) / 2.0, (by1 + by2) / 2.0)
+        distance = (
+            (best_center[0] - previous_center[0]) ** 2
+            + (best_center[1] - previous_center[1]) ** 2
+        ) ** 0.5
+        if overlap < 0.02 and distance > max(70.0, previous_diagonal * 0.85):
             return None
-        return ranked[0]
+        return best
 
     def _find_target(self, target, width, height, previous_box=None, previous_id=None):
         detections = self.perception.find_target(target)
