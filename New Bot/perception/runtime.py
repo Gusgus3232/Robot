@@ -48,7 +48,6 @@ class PerceptionRuntime:
 
         self._hybrid = HybridPerception()
         self._flow_tracker = FlowObjectTracker()
-        self._flow_last_timestamp = 0.0
         self._tracked_cache = {}
         self._fast_perception = None
         self._fast_ready = threading.Event()
