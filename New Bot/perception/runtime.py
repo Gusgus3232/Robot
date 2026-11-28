@@ -186,6 +186,10 @@ class PerceptionRuntime:
                 and self._fast_error is None
             ),
             "fast_model_error": self._fast_error,
+            "fast_detection_age_seconds": (
+                time.monotonic() - self._fast_last_timestamp
+                if self._fast_last_timestamp else None
+            ),
             "fast_inference_seconds": self._fast_inference_time,
             "fast_inference_fps": self._fast_fps,
             "fast_objects": len(self.get_fast_objects()),
