@@ -9,6 +9,44 @@ class ToolRouter:
         self.registry = tool_registry
 
     @staticmethod
+    def parse_explicit_perception(user_text, available_tools):
+        """Recognize clear camera/scene requests without invoking Ollama."""
+        text = user_text.lower().strip()
+        if "describe_scene" not in available_tools:
+            return None
+
+        scene_patterns = (
+            r"\bdescribe what you see\b",
+            r"\bwhat do you see\b",
+            r"\bwhat can you see\b",
+            r"\bwhat(?:'s| is) in front of you\b",
+            r"\bwhat(?:'s| is) ahead of you\b",
+            r"\bdescribe the scene\b",
+            r"\bdescribe the surroundings\b",
+            r"\blook around\b",
+            r"\bwhat is happening around you\b",
+            r"\bwhat(?:'s| is) in the camera\b",
+            r"\bwhat(?:'s| is) in this (?:image|frame|view)\b",
+        )
+        if any(re.search(pattern, text) for pattern in scene_patterns):
+            return ("describe_scene", {})
+
+        if (
+            re.search(r"\b(do you see|can you see|look for|find|identify)\b", text)
+            and "inspect_visual_input" in available_tools
+        ):
+            instruction = re.sub(
+                r"^.*?\b(?:do you see|can you see|look for|find|identify)\b",
+                "",
+                text,
+                count=1
+            ).strip(" ?.!,:;")
+            if instruction:
+                return ("inspect_visual_input", {"instruction": instruction})
+
+        return None
+
+    @staticmethod
     def parse_explicit_motion(user_text):
         """Parse common direct commands without asking the LLM to invent values."""
         text = user_text.lower().strip()
@@ -126,6 +164,12 @@ class ToolRouter:
         if not catalog:
             return []
 
+        available = set(self.registry.list_tools())
+        explicit_perception = self.parse_explicit_perception(user_text, available)
+        if explicit_perception:
+            print(f"[Router] Deterministic perception request: {explicit_perception[0]}")
+            return [explicit_perception[0]]
+
         explicit_sequence = self.parse_explicit_sequence(user_text)
         if explicit_sequence:
             print("[Router] Deterministic ordered movement sequence.")
@@ -189,6 +233,12 @@ class ToolRouter:
                 return []
             except Exception as error:
                 print(f"[Router] Attempt {attempt + 1} failed: {error}")
+                # Ollama's token-repeat abort is deterministic for this request;
+                # retrying the identical router prompt only adds latency.
+                if "token repeat limit reached" in str(error).lower():
+                    print("[Router] Token-repeat abort; falling back without tool routing.")
+                    return []
                 if attempt == 0:
                     time.sleep(0.5)
-        raise RuntimeError("Tool routing failed. No action was executed.")
+        print("[Router] Routing unavailable; continuing without routed tools.")
+        return []
