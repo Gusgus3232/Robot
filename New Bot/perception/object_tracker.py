@@ -115,7 +115,21 @@ class FlowObjectTracker:
             grid_x.reshape(-1),
             grid_y.reshape(-1)
         )).astype(np.float32)
-        vectors = flow[grid_y, grid_x]
+        # Advanced indexing preserves the 4x4 sampling-grid dimensions,
+        # producing (4, 4, 2), while old_points is flattened to (16, 2).
+        # Flatten the flow vectors to the same N x 2 layout before arithmetic.
+        vectors = np.asarray(
+            flow[grid_y, grid_x], dtype=np.float32
+        ).reshape(-1, 2)
+        if vectors.shape != old_points.shape:
+            obj["lost_frames"] += 1
+            obj["previous_gray"] = gray
+            print(
+                "[Perception] Dense-flow point shape mismatch: "
+                f"points={old_points.shape}, vectors={vectors.shape}"
+            )
+            return None
+
         new_points = old_points + vectors
 
         magnitudes = np.linalg.norm(vectors, axis=1)
