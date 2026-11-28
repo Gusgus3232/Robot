@@ -88,16 +88,25 @@ class BleMakeblockDrive(DriveInterface):
         print("[BLE] Connected; firmware protocol handshake passed.")
 
     def _notification_handler(self, sender, data):
-        self._rx_buffer += data.decode("utf-8", errors="replace")
+        # Firmware replies are ASCII. Ignore invalid/non-ASCII bytes so a
+        # fragmented or noisy notification cannot turn the startup banner
+        # into "\\ufffdREADY" and accidentally satisfy a pending command.
+        self._rx_buffer += data.decode("ascii", errors="ignore")
         while "\n" in self._rx_buffer:
             line, self._rx_buffer = self._rx_buffer.split("\n", 1)
-            line = line.strip()
-            if not line or line == "READY":
+            line = "".join(
+                character for character in line
+                if 32 <= ord(character) <= 126
+            ).strip()
+            if not line:
+                continue
+            if line.upper() == "READY":
+                print("[BLE RX] Ignored firmware startup banner.", flush=True)
                 continue
             self._last_reply = line
             if line.startswith("OK STATUS "):
                 self._last_status = self._parse_status(line)
-            print(f"\n[BLE RX] {line}", flush=True)
+            print(f"\\n[BLE RX] {line}", flush=True)
             if self._pending:
                 future = self._pending.popleft()
                 if not future.done():
