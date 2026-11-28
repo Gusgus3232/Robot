@@ -231,10 +231,11 @@ class NavigationController:
 
         if behavior == "follow":
             area = target["area_ratio"]
+            resume_area = desired_area * 0.80
             if self._follow_holding:
                 # Stay stopped inside the hysteresis band. Resume only when
                 # the target is visibly farther away than the hold threshold.
-                if area > self.follow_resume_area:
+                if area > resume_area:
                     self._stop_motion(generation=generation)
                     self._set_status(
                         state="holding",
