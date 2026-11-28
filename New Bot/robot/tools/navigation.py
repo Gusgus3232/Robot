@@ -65,6 +65,7 @@ class NavigationController:
             if not result.get("accepted", result.get("success", False)):
                 self._status = "manual_override"
                 self._cancel.set()
+                self._last_command = None
                 print("[NAV] Manual control owns the motors; navigation yielding.")
                 return False
 
