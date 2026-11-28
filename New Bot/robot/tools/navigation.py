@@ -657,8 +657,11 @@ class NavigationTools:
                 "stops when its apparent image area reaches stop_area_ratio. This is "
                 "one general target-navigation capability. Set maintain_target=true "
                 "when the goal requires keeping the target at a relatively stable visual "
-                "size; otherwise it stops when the selected size threshold is reached. "
-                "Choose the target and visual threshold appropriate to the goal. You may "
+                "size; when it gets close, the motors pause but tracking continues, "
+                "and movement resumes automatically after the target moves farther away. "
+                "With maintain_target=false, it stops at the selected size threshold and "
+                "ends the one-time approach. Choose the target and visual threshold "
+                "appropriate to the goal. You may "
                 "instead combine perception tools and move_robot yourself."
             ),
             parameters={
