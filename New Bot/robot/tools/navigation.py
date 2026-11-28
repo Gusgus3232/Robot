@@ -188,7 +188,7 @@ class NavigationController:
             previous_id=previous_id
         )
 
-    def _steer_or_advance(self, target, behavior, generation):
+    def _steer_or_advance(self, target, behavior, generation, stop_area_ratio=None):
         error = target["center"][0] - 0.5
         linear_speed = MAX_LINEAR_SPEED
 
@@ -211,7 +211,8 @@ class NavigationController:
         self._steering_angular = angular
 
         desired_area = (
-            self.follow_area if behavior == "follow" else self.close_area
+            float(stop_area_ratio) if stop_area_ratio is not None
+            else (self.follow_area if behavior == "follow" else self.close_area)
         )
 
         if behavior == "approach" and target["area_ratio"] >= desired_area:
@@ -229,13 +230,20 @@ class NavigationController:
 
         return self._command_move(linear_speed, angular, generation)
 
-    def navigate(self, target, behavior="approach", max_steps=None):
+    def navigate(self, target, behavior="approach", max_steps=None, stop_area_ratio=None):
         target = str(target).strip()
         behavior = str(behavior).strip().lower()
         if not target:
             return {"success": False, "message": "Navigation target is empty."}
         if behavior not in ("approach", "follow"):
             return {"success": False, "message": "Behavior must be approach or follow."}
+        if stop_area_ratio is not None:
+            try:
+                stop_area_ratio = float(stop_area_ratio)
+            except (TypeError, ValueError):
+                return {"success": False, "message": "stop_area_ratio must be a number between 0.01 and 0.90."}
+            if not 0.01 <= stop_area_ratio <= 0.90:
+                return {"success": False, "message": "stop_area_ratio must be between 0.01 and 0.90."}
         if self._active.is_set():
             return {
                 "success": False,
@@ -268,7 +276,7 @@ class NavigationController:
         )
         self._worker = threading.Thread(
             target=self._navigation_worker,
-            args=(target, behavior, max_steps, generation),
+            args=(target, behavior, max_steps, stop_area_ratio, generation),
             name="robot-visual-navigation",
             daemon=True
         )
@@ -280,9 +288,9 @@ class NavigationController:
             "target": target
         }
 
-    def _navigation_worker(self, target, behavior, max_steps, generation):
+    def _navigation_worker(self, target, behavior, max_steps, stop_area_ratio, generation):
         try:
-            self._navigation_loop(target, behavior, max_steps, generation)
+            self._navigation_loop(target, behavior, max_steps, stop_area_ratio, generation)
         except Exception as error:
             message = f"{type(error).__name__}: {error}"
             print(f"[NAV] Navigation error: {message}", flush=True)
@@ -316,7 +324,7 @@ class NavigationController:
                 self._set_status(active=False, state=final_state)
                 print(f"[NAV] {behavior.title()} task ended: {final_state}.")
 
-    def _navigation_loop(self, target, behavior, max_steps, generation):
+    def _navigation_loop(self, target, behavior, max_steps, stop_area_ratio, generation):
         if self._cancel.is_set() or generation != self._generation:
             return
 
@@ -564,7 +572,7 @@ class NavigationController:
             )
 
             if not self._steer_or_advance(
-                target_object, behavior, generation
+                target_object, behavior, generation, stop_area_ratio=stop_area_ratio
             ):
                 if behavior == "approach":
                     return
@@ -599,3 +607,72 @@ class NavigationController:
             "success": True,
             "message": "Visual navigation stop requested; the previous worker cannot issue further movement."
         }
+
+
+class NavigationTools:
+    """Expose target-directed visual navigation as an AI-selectable capability."""
+
+    def __init__(self, registry, perception, movement):
+        self.controller = NavigationController(perception, movement)
+        registry.register(
+            name="drive_toward_target",
+            description=(
+                "Autonomously find a named visual target and drive toward it using "
+                "the existing fast detector, Florence fallback, optical-flow tracking, "
+                "and shared motor controller. The robot steers toward the target and "
+                "stops when its apparent image area reaches stop_area_ratio. This is "
+                "one general target-navigation capability, not a fixed follow/approach "
+                "mode. Choose the target and stopping distance appropriate to the goal. "
+                "You may instead combine perception tools and move_robot yourself."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "The object or visual target to drive toward."
+                    },
+                    "stop_area_ratio": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 0.90,
+                        "description": (
+                            "Optional fraction of the camera image occupied by the "
+                            "target at which to stop; defaults to 0.12. This is a "
+                            "relative visual-size threshold, not a measured distance."
+                        )
+                    }
+                },
+                "required": ["target"]
+            },
+            handler=self.drive_toward_target
+        )
+        registry.register(
+            name="get_navigation_status",
+            description="Get the current state, target, and result of visual target navigation.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=self.get_status
+        )
+        registry.register(
+            name="stop_navigation",
+            description="Cancel visual target navigation and stop its motor commands.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=self.stop
+        )
+
+    def drive_toward_target(self, target, stop_area_ratio=None):
+        return self.controller.navigate(
+            target=target,
+            behavior="approach",
+            stop_area_ratio=stop_area_ratio
+        )
+
+    def get_status(self):
+        return self.controller.get_status()
+
+    def stop(self):
+        return self.controller.stop()
+
+
+def register_navigation_tools(registry, perception, movement):
+    return NavigationTools(registry, perception, movement)
