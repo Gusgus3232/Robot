@@ -484,20 +484,52 @@ class PerceptionRuntime:
             detection.get("source") == "florence2"
             for detection in detections
         )
+        described_detections = []
+        for detection in detections:
+            frame = detection.get("_tracking_frame", observation["image"])
+            height, width = frame.shape[:2]
+            x1, y1, x2, y2 = detection.get("box", [0, 0, 0, 0])
+            box_width = max(0.0, float(x2) - float(x1))
+            box_height = max(0.0, float(y2) - float(y1))
+            area_ratio = (
+                box_width * box_height / float(max(1, width * height))
+            )
+            if area_ratio >= 0.35:
+                proximity = "very large in frame; likely relatively close"
+            elif area_ratio >= 0.18:
+                proximity = "large in frame; possibly close"
+            elif area_ratio >= 0.05:
+                proximity = "moderate apparent size"
+            else:
+                proximity = "small in frame; possibly farther away"
+            described_detections.append({
+                "label": detection.get("label", "unknown"),
+                "confidence": detection.get("confidence", 0.0),
+                "box": detection.get("box", []),
+                "center": [
+                    ((float(x1) + float(x2)) / 2.0) / width,
+                    ((float(y1) + float(y2)) / 2.0) / height,
+                ],
+                "normalized_box": [
+                    float(x1) / width,
+                    float(y1) / height,
+                    float(x2) / width,
+                    float(y2) / height,
+                ],
+                "apparent_size_ratio": round(area_ratio, 4),
+                "relative_proximity_hint": proximity,
+                "frame_size": {"width": width, "height": height},
+                "source": detection.get("source", "rtdetr_bytetrack")
+            })
         return {
             "instruction": instruction,
-            "detections": [
-                {
-                    "label": detection.get("label", "unknown"),
-                    "confidence": detection.get("confidence", 0.0),
-                    "box": detection.get("box", []),
-                    "center": detection.get("center", []),
-                    "source": detection.get("source", "rtdetr_bytetrack")
-                }
-                for detection in detections
-            ],
+            "detections": described_detections,
             "timestamp": observation["timestamp"],
-            "model": "Florence-2 fallback" if used_florence else "RT-DETR + ByteTrack"
+            "model": "Florence-2 fallback" if used_florence else "RT-DETR + ByteTrack",
+            "distance_note": (
+                "Apparent size is only a rough relative-proximity cue. "
+                "It is not metric depth or a measured physical distance."
+            )
         }
 
     def stop(self):
