@@ -4,66 +4,73 @@ from intelligence.tool_router import ToolRouter
 
 
 class RobotAgent:
-    def __init__(
-        self,
-        provider,
-        tool_registry,
-        max_tool_rounds=4,
-        max_tool_calls=5
-    ):
+    def __init__(self, provider, tool_registry, max_tool_rounds=4, max_tool_calls=5):
         self.provider = provider
         self.tools = tool_registry
         self.max_tool_rounds = max_tool_rounds
         self.max_tool_calls = max_tool_calls
-
         self.router = ToolRouter(provider, tool_registry)
-
-        self.messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are the conversational reasoning brain of an "
-                    "autonomous robot.\n\n"
-                    "Communicate naturally and understand the user's goals.\n"
-                    "Use available tools when they are necessary to fulfill "
-                    "the user's request.\n"
-                    "You may combine multiple tools and use their results "
-                    "to determine subsequent actions.\n"
-                    "Do not call tools unnecessarily.\n"
-                    "Never claim a physical action started, happened, or "
-                    "completed unless the corresponding tool was actually "
-                    "executed successfully and its result confirms that "
-                    "state. Never invent motor sounds, movement, timers, "
-                    "sensor readings, or tool confirmations.\n"
-                    "If a capability is unavailable or a tool fails, "
-                    "explain that clearly.\n"
-                    "Be concise and conversational."
-                )
-            }
-        ]
+        self.messages = [{
+            "role": "system",
+            "content": (
+                "You are the conversational reasoning brain of an autonomous robot. "
+                "Communicate naturally. Use tools when necessary. Never claim a "
+                "physical action started or completed unless its tool executed "
+                "successfully. A firmware acknowledgement confirms command "
+                "acceptance only; it does not prove the wheels physically moved. "
+                "Never invent movement, sounds, countdowns, sensor readings, or "
+                "tool confirmations. If a tool fails, say so clearly."
+            )
+        }]
 
     def reset_conversation(self):
         self.messages = [self.messages[0]]
 
-    def run(self, user_text):
+    def _record_tool_result(self, user_text, result, response_text):
+        self.messages.append({"role": "user", "content": user_text})
         self.messages.append({
-            "role": "user",
-            "content": user_text
+            "role": "assistant",
+            "content": json.dumps(result, ensure_ascii=False)
         })
+        return response_text
 
-        relevant_tools = self.router.route(
-            user_text,
-            conversation=self.messages
-        )
+    def run(self, user_text):
+        # Direct motion commands are parsed and executed without asking the
+        # language model to choose motor values or invent duration arguments.
+        explicit = self.router.parse_explicit_motion(user_text)
+        if explicit:
+            tool_name, arguments = explicit
+            print(f"[Agent] Executing deterministic command: {tool_name} {arguments}")
+            result = self.tools.execute(tool_name, arguments)
+            print(f"[Agent] Tool result: {result}")
 
+            if not result.get("success"):
+                message = "I couldn't execute that command: " + str(result.get("error", "unknown error"))
+            else:
+                payload = result.get("result", {})
+                if tool_name == "stop_robot":
+                    message = "Stop command acknowledged by the motor controller."
+                elif payload.get("duration") is None:
+                    message = "Movement command acknowledged by the motor controller. Movement will continue until replaced or stopped."
+                else:
+                    message = (
+                        f"Movement command acknowledged for {payload.get('duration')} seconds. "
+                        "The controller will issue the stop command when the duration expires."
+                    )
+                message += " Wheel rotation is not independently measured by the current hardware."
+            return self._record_tool_result(
+                user_text, result, message
+            )
+
+        self.messages.append({"role": "user", "content": user_text})
+        relevant_tools = self.router.route(user_text, conversation=self.messages)
         tool_schemas = self.tools.get_schemas(relevant_tools)
         required_motion_tools = {
             name for name in relevant_tools
-            if name in ("move_robot", "stop_robot")
+            if name in ("move_robot", "stop_robot", "execute_movement_sequence")
         }
         successful_motion_tools = set()
         failed_motion_results = []
-
         tool_call_count = 0
 
         for round_number in range(self.max_tool_rounds + 1):
@@ -71,92 +78,59 @@ class RobotAgent:
                 self.messages,
                 tools=tool_schemas if tool_schemas else None
             )
-
             tool_calls = response.get("tool_calls", [])
 
             if not tool_calls:
                 if required_motion_tools - successful_motion_tools:
                     if failed_motion_results:
-                        last_error = failed_motion_results[-1].get(
-                            "error", "Unknown tool failure."
-                        )
-                        return (
-                            "I could not execute that movement command: "
-                            + str(last_error)
+                        return "I couldn't execute the requested action: " + str(
+                            failed_motion_results[-1].get("error", "unknown tool failure")
                         )
                     return (
-                        "I did not execute the requested movement command. "
-                        "The motor tool was not called, so the robot has "
-                        "not been confirmed to move."
+                        "I did not execute the requested physical action. "
+                        "No motor tool call was completed."
                     )
 
                 answer = response.get("content", "").strip()
-
                 raw_message = response.get("raw", {}).get("message")
-
-                if raw_message:
-                    self.messages.append(raw_message)
-                else:
-                    self.messages.append({
-                        "role": "assistant",
-                        "content": answer
-                    })
-
+                self.messages.append(raw_message or {
+                    "role": "assistant", "content": answer
+                })
                 return answer
 
             if round_number >= self.max_tool_rounds:
                 return "I reached my tool execution limit."
-
             if tool_call_count + len(tool_calls) > self.max_tool_calls:
                 return "I reached my tool-call budget for this request."
 
             raw_message = response.get("raw", {}).get("message")
-
-            if raw_message:
-                self.messages.append(raw_message)
-            else:
-                self.messages.append({
-                    "role": "assistant",
-                    "content": response.get("content", ""),
-                    "tool_calls": tool_calls
-                })
+            self.messages.append(raw_message or {
+                "role": "assistant",
+                "content": response.get("content", ""),
+                "tool_calls": tool_calls
+            })
 
             for tool_call in tool_calls:
                 function = tool_call.get("function", {})
                 tool_name = function.get("name")
                 arguments = function.get("arguments", {})
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except json.JSONDecodeError:
+                        arguments = None
 
-                if tool_name not in relevant_tools:
+                if tool_name not in relevant_tools or not isinstance(arguments, dict):
                     result = {
-                        "success": False,
-                        "tool": tool_name,
-                        "error": "This capability was not selected for this request."
+                        "success": False, "tool": tool_name,
+                        "error": "Tool was not selected or its arguments were invalid."
                     }
-
                 else:
-                    if isinstance(arguments, str):
-                        try:
-                            arguments = json.loads(arguments)
-                        except json.JSONDecodeError:
-                            arguments = None
-
-                    if not isinstance(arguments, dict):
-                        result = {
-                            "success": False,
-                            "tool": tool_name,
-                            "error": "Invalid tool arguments."
-                        }
-                    else:
-                        print(f"\n[Agent] Calling tool: {tool_name}")
-                        print(f"[Agent] Arguments: {arguments}")
-
-                        result = self.tools.execute(
-                            tool_name,
-                            arguments
-                        )
+                    print(f"\n[Agent] Calling tool: {tool_name}")
+                    print(f"[Agent] Arguments: {arguments}")
+                    result = self.tools.execute(tool_name, arguments)
 
                 tool_call_count += 1
-
                 if tool_name in required_motion_tools:
                     if result.get("success") and result.get("result", {}).get("success", True):
                         successful_motion_tools.add(tool_name)
@@ -164,12 +138,11 @@ class RobotAgent:
                         failed_motion_results.append(result)
 
                 print(f"[Agent] Tool result: {result}")
-
                 self.messages.append({
                     "role": "tool",
-                    "content": json.dumps(result)
+                    "content": json.dumps(result, ensure_ascii=False)
                 })
 
         if required_motion_tools - successful_motion_tools:
-            return "I could not confirm that the requested movement was executed."
+            return "I couldn't confirm that the requested action was accepted."
         return "I couldn't complete that request."
