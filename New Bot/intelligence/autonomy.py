@@ -1,5 +1,7 @@
 import json
 import math
+import queue
+import re
 import threading
 import time
 
@@ -27,6 +29,7 @@ class AutonomousTaskRunner:
     MAX_ACTION_DURATION = 0.40
     CAMERA_MAX_AGE = 1.5
     MAX_TOOL_CALLS_PER_DECISION = 4
+    PLANNER_NAVIGATION_FALLBACK_DELAY = 5.0
 
     def __init__(self, provider, registry, perception):
         self.provider = provider
@@ -191,6 +194,88 @@ class AutonomousTaskRunner:
             and age is not None
             and age <= self.CAMERA_MAX_AGE
         ), status
+
+    @staticmethod
+    def _navigation_request_from_goal(goal):
+        text = str(goal).strip().lower()
+        patterns = (
+            (r"\\b(?:follow|track|stay\\s+with)\\s+(?:the|a|an)\\s+(.+)$", True),
+            (r"\\b(?:follow|track|stay\\s+with)\\s+(.+)$", True),
+            (r"\\b(?:drive|go|move|navigate|head)\\s+(?:over\\s+)?to\\s+(?:the|a|an)\\s+(.+)$", False),
+            (r"\\b(?:drive|go|move|navigate|head)\\s+(?:over\\s+)?to\\s+(.+)$", False),
+            (r"\\bapproach\\s+(?:the|a|an)\\s+(.+)$", False),
+            (r"\\bapproach\\s+(.+)$", False),
+        )
+        for pattern, maintain_target in patterns:
+            match = re.search(pattern, text)
+            if match:
+                target = re.sub(r"[.!?,;]+$", "", match.group(1)).strip()
+                target = re.sub(r"\\s+(?:please|now)$", "", target).strip()
+                if target:
+                    return {
+                        "target": target,
+                        "maintain_target": maintain_target,
+                        "stop_area_ratio": 0.30 if maintain_target else 0.12,
+                    }
+        return None
+
+    def _request_planner(self, messages, schemas, goal, generation):
+        """Keep visual navigation progressing while a slow local model thinks."""
+        result_queue = queue.Queue(maxsize=1)
+
+        def request():
+            try:
+                result_queue.put((True, self.provider.chat(messages, tools=schemas)))
+            except Exception as error:
+                result_queue.put((False, error))
+
+        threading.Thread(
+            target=request,
+            name=f"robot-planner-{generation}",
+            daemon=True,
+        ).start()
+
+        fallback_request = self._navigation_request_from_goal(goal)
+        fallback_result = None
+        fallback_attempted = False
+        started_at = time.monotonic()
+
+        while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
+            try:
+                succeeded, payload = result_queue.get(timeout=0.10)
+                if succeeded:
+                    return payload, fallback_result
+                raise payload
+            except queue.Empty:
+                if (
+                    fallback_request is not None
+                    and not fallback_attempted
+                    and time.monotonic() - started_at >= self.PLANNER_NAVIGATION_FALLBACK_DELAY
+                    and "drive_toward_target" in self.registry.list_tools()
+                ):
+                    fallback_attempted = True
+                    print(
+                        "[AUTONOMY] Planner is still responding; starting the user's "
+                        f"explicit visual-navigation goal as a background fallback: {fallback_request}",
+                        flush=True,
+                    )
+                    fallback_result = self.registry.execute(
+                        "drive_toward_target", fallback_request
+                    )
+                    print(
+                        f"[AUTONOMY] Background navigation fallback result: {fallback_result}",
+                        flush=True,
+                    )
+                    if self._tool_succeeded(fallback_result):
+                        self._set_status(
+                            state="acting",
+                            message=(
+                                "Visual navigation is running while the AI planner "
+                                "continues evaluating the goal."
+                            ),
+                        )
+
+        return None, fallback_result
 
     @staticmethod
     def _decode_arguments(tool_call):
@@ -384,7 +469,11 @@ class AutonomousTaskRunner:
                 self._set_status(state="thinking", message="AI evaluating the latest observations.")
                 try:
                     print(f"[AUTONOMY] Requesting planner decision {self._status.get('decisions', 0) + 1}; tool schemas={len(schemas)}", flush=True)
-                    response = self.provider.chat(messages, tools=schemas)
+                    response, fallback_result = self._request_planner(
+                        messages, schemas, goal, generation
+                    )
+                    if response is None:
+                        break
                     print(
                         "[AUTONOMY] Planner response: "
                         f"tool_calls={len(response.get('tool_calls', []))}, "
@@ -415,13 +504,18 @@ class AutonomousTaskRunner:
                     idle_decisions += 1
                     print(f"[AUTONOMY] Planner returned no tool call (idle {idle_decisions}/3): {answer[:500]!r}", flush=True)
                     messages.append({"role": "assistant", "content": answer})
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "The goal is still active. Choose a perception or action tool "
-                            "for the next step, or explicitly return TASK_COMPLETE:/TASK_ABORT:."
-                        ),
-                    })
+                    follow_up = (
+                        "The goal is still active. Choose a perception or action tool "
+                        "for the next step, or explicitly return TASK_COMPLETE:/TASK_ABORT:."
+                    )
+                    if fallback_result is not None:
+                        follow_up += (
+                            " Runtime note: visual navigation was started while your "
+                            "planner response was pending. Result: "
+                            + json.dumps(fallback_result, ensure_ascii=False)
+                            + ". You may monitor it, stop it, or take over with another strategy."
+                        )
+                    messages.append({"role": "user", "content": follow_up})
                     if idle_decisions >= 3:
                         self._stop_if_current(generation)
                         if generation == self._generation:
@@ -503,6 +597,17 @@ class AutonomousTaskRunner:
                                     message="Repeated tool failures; robot stopped for safety.",
                                 )
                             return
+
+                if fallback_result is not None:
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Runtime note: visual navigation was started while this "
+                            "planner response was pending. Result: "
+                            + json.dumps(fallback_result, ensure_ascii=False)
+                            + ". You may monitor it, stop it, or take over with another strategy."
+                        ),
+                    })
 
                 # Keep recent action/observation context without allowing an
                 # indefinite task to grow the local model context forever.
