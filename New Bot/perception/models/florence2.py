@@ -60,8 +60,11 @@ class Florence2Model(VisionModel):
         )
 
         inputs = {
-            key: value.to(self.device)
-            if hasattr(value, "to") else value
+            key: (
+                value.to(device=self.device, dtype=self.dtype)
+                if key == "pixel_values"
+                else value.to(self.device)
+            ) if hasattr(value, "to") else value
             for key, value in inputs.items()
         }
 
