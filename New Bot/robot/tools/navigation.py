@@ -32,10 +32,6 @@ class NavigationController:
         self.movement = movement
         self.close_area = float(close_area)
         self.follow_area = float(follow_area)
-        # Hysteresis prevents stop/start chatter around the hold-distance
-        # threshold. Follow pauses when close, then resumes only after the
-        # target has clearly moved farther away in the image.
-        self.follow_resume_area = self.follow_area * 0.80
         self._follow_holding = False
         self.center_tolerance = float(center_tolerance)
         self.max_steps = max_steps
