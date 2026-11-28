@@ -4,9 +4,10 @@
 ultralytics>=8.4.0
 supervision
 
+# Install a hardware-matched torch/torchvision build separately before this file.
+# See YOLOE_SETUP.md for the AMD Radeon setup notes.
+#
 # Florence-2 on-demand semantic fallback (not loaded on the live detection path)
-torch
-torchvision
 transformers>=4.45,<5
 Pillow
 timm
