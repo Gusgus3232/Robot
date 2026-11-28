@@ -201,6 +201,10 @@ class ToolRouter:
         text = ToolRouter._normalize_voice_command(user_text)
         if not text:
             return None
+        if re.match(r"^(please\\s+)?(stop|cancel|end)\\b", text):
+            return None
+        if re.search(r"\\b(don't|do not|never|avoid)\\b.{0,24}\\b(follow|track)\\b", text):
+            return None
 
         goal_patterns = (
             r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with)\b",
