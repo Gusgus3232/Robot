@@ -104,13 +104,17 @@ class BleMakeblockDrive(DriveInterface):
     def _parse_status(reply):
         # Firmware reports commanded output, not measured wheel rotation.
         parts = reply.split()
-        if len(parts) < 6 or parts[0:2] != ["OK", "STATUS"]:
+        if (
+            len(parts) != 8
+            or parts[0:3] != ["OK", "STATUS", "OUTPUT"]
+            or parts[5] != "WATCHDOG"
+        ):
             raise RuntimeError(f"Malformed firmware status: {reply}")
         try:
             return {
-                "left_output": int(parts[2]),
-                "right_output": int(parts[3]),
-                "watchdog": parts[5],
+                "left_output": int(parts[3]),
+                "right_output": int(parts[4]),
+                "watchdog_state": parts[6] if len(parts) == 7 else parts[7],
                 "feedback_type": "commanded_motor_output"
             }
         except (ValueError, IndexError) as error:
