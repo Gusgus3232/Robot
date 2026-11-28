@@ -1,10 +1,10 @@
 -r requirements.txt
 
-# Fast RT-DETR detection + ByteTrack
-ultralytics
+# YOLOE-26 prompt-free instance segmentation + ByteTrack
+ultralytics>=8.4.0
 supervision
 
-# Florence-2 on-demand open-vocabulary fallback
+# Florence-2 on-demand semantic fallback (not loaded on the live detection path)
 torch
 torchvision
 transformers>=4.45,<5
