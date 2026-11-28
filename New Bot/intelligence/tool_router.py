@@ -15,11 +15,19 @@ class ToolRouter:
         available = set(self.registry.list_tools())
 
         stop_patterns = (
-            r"\b(stop|halt|freeze|brake)\b",
+            r"\b(stop|halt|freeze|brake)\s+(?:the\s+)?"
+            r"(?:robot|motors?|wheels?|movement|motion|moving|driving)\b",
+            r"^\s*(?:please\s+)?(stop|halt|freeze|brake)[.! ]*$",
             r"\b(cancel|abort)\b.*\b(movement|motion|driving|moving|sequence)\b",
         )
-        if "stop_robot" in available and any(
-            re.search(pattern, text) for pattern in stop_patterns
+        negative_motion = re.search(
+            r"\b(don't|do not|never|avoid)\b.{0,30}"
+            r"\b(move|drive|go|travel|turn|rotate|reverse)\b",
+            text
+        )
+        if "stop_robot" in available and (
+            negative_motion
+            or any(re.search(pattern, text) for pattern in stop_patterns)
         ):
             return "stop_robot"
 
