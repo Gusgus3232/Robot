@@ -14,6 +14,10 @@ class ToolRouter:
         text = user_text.lower().strip()
         if not text:
             return None
+        if re.search(r"\\b(status|state|progress)\\b", text) and re.search(
+            r"\\b(motor|movement|motion|sequence|robot)\\b", text
+        ):
+            return ("get_motor_status", {})
         if re.match(r"^(what|why|how|when|where|explain|describe)\b", text):
             return None
         if re.search(
