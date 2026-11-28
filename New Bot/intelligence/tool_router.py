@@ -122,7 +122,7 @@ class ToolRouter:
             or (
                 re.search(r"\b(stop|halt|freeze|brake)\b", text)
                 and re.search(
-                    r"\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence)\b",
+                    r"\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence|following|tracking|navigation|task)\b",
                     text
                 )
             )
