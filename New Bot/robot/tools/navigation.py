@@ -32,6 +32,11 @@ class NavigationController:
         self.movement = movement
         self.close_area = float(close_area)
         self.follow_area = float(follow_area)
+        # Hysteresis prevents stop/start chatter around the hold-distance
+        # threshold. Follow pauses when close, then resumes only after the
+        # target has clearly moved farther away in the image.
+        self.follow_resume_area = self.follow_area * 0.80
+        self._follow_holding = False
         self.center_tolerance = float(center_tolerance)
         self.max_steps = max_steps
 
@@ -224,9 +229,40 @@ class NavigationController:
             print("[NAV] Approach threshold reached.")
             return False
 
-        if behavior == "follow" and target["area_ratio"] >= desired_area:
-            self._stop_motion(generation=generation)
-            return True
+        if behavior == "follow":
+            area = target["area_ratio"]
+            if self._follow_holding:
+                # Stay stopped inside the hysteresis band. Resume only when
+                # the target is visibly farther away than the hold threshold.
+                if area > self.follow_resume_area:
+                    self._stop_motion(generation=generation)
+                    self._set_status(
+                        state="holding",
+                        message=(
+                            f"Holding position near {target['label']}; "
+                            "monitoring for it to move farther away."
+                        ),
+                        target_area=round(area, 4)
+                    )
+                    return True
+                self._follow_holding = False
+                print(
+                    f"[NAV] Follow target moved away "
+                    f"(area={area:.3f}); resuming movement."
+                )
+
+            if area >= desired_area:
+                self._follow_holding = True
+                self._stop_motion(generation=generation)
+                self._set_status(
+                    state="holding",
+                    message=(
+                        f"Close enough to {target['label']}; holding position "
+                        "while continuing to track it."
+                    ),
+                    target_area=round(area, 4)
+                )
+                return True
 
         return self._command_move(linear_speed, angular, generation)
 
@@ -254,6 +290,7 @@ class NavigationController:
         generation = self._generation
         self._cancel.clear()
         self._steering_angular = 0.0
+        self._follow_holding = False
         self._active.set()
 
         try:
