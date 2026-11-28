@@ -82,6 +82,25 @@ class MotionController:
                 if self._sequence_task is sequence:
                     self._sequence_task = None
 
+            # Navigation polls frequently. Keep identical continuous commands
+            # from generating redundant BLE writes, but only after checking
+            # ownership so a manual override is never mistaken for success.
+            if (
+                self._owner == owner
+                and self._linear == linear
+                and self._angular == angular
+                and duration is None
+                and self._expiry_task is None
+            ):
+                return {
+                    "accepted": True,
+                    "owner": owner,
+                    "linear": linear,
+                    "angular": angular,
+                    "duration": None,
+                    "status": "Movement command unchanged."
+                }
+
             await self._cancel_expiry_locked()
 
             if duration == 0:
