@@ -105,7 +105,7 @@ class BleMakeblockDrive(DriveInterface):
         # Firmware reports commanded output, not measured wheel rotation.
         parts = reply.split()
         if (
-            len(parts) != 8
+            len(parts) != 7
             or parts[0:3] != ["OK", "STATUS", "OUTPUT"]
             or parts[5] != "WATCHDOG"
         ):
@@ -114,7 +114,7 @@ class BleMakeblockDrive(DriveInterface):
             return {
                 "left_output": int(parts[3]),
                 "right_output": int(parts[4]),
-                "watchdog_state": parts[6] if len(parts) == 7 else parts[7],
+                "watchdog_state": parts[6],
                 "feedback_type": "commanded_motor_output"
             }
         except (ValueError, IndexError) as error:
