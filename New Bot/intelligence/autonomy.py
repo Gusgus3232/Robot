@@ -16,6 +16,7 @@ class AutonomousTaskRunner:
         "stop_autonomous_task",
         "get_autonomous_task_status",
         "execute_movement_sequence",
+        "stop_navigation",
     }
     VISUAL_TOOLS = {
         "inspect_visual_input",
@@ -339,7 +340,7 @@ class AutonomousTaskRunner:
             "instead combine tracking, visual inspection, and move_robot commands "
             "whenever that better fits the task. Check get_navigation_status when "
             "monitoring an active navigation run. If you need to issue a different "
-            "motor strategy, call stop_navigation first. "
+            "motor strategy, call stop_robot first; it also cancels active visual navigation. "
             "11. Continue selecting tools until the goal is achieved, the user cancels, or "
             "safe progress is not possible. When genuinely complete, respond with "
             "'TASK_COMPLETE: ' followed by a concise result. If you must abandon safely, "
