@@ -261,8 +261,8 @@ class NavigationController:
             # An obsolete worker must never stop a newer manual command or
             # sequence after the user has cancelled/replaced visual navigation.
             self._stop_motion(force=True, generation=generation)
-            self._active.clear()
             if generation == self._generation:
+                self._active.clear()
                 status = self.get_status()
                 final_state = status.get("state")
                 if final_state not in (
@@ -275,7 +275,9 @@ class NavigationController:
 
     def _navigation_loop(self, target, behavior, max_steps, generation):
         self._set_status(state="loading_perception", message="Waiting for fast object detector.")
-        ready = self.perception._fast_ready.wait(timeout=120.0)
+        ready = self.perception.wait_for_fast_model(timeout=120.0)
+        if self._cancel.is_set() or generation != self._generation:
+            return
         if not ready or not self.perception.get_status().get("fast_model_ready"):
             error = self.perception.get_status().get("fast_model_error")
             self._set_status(
@@ -446,7 +448,9 @@ class NavigationController:
         self._cancel.set()
         generation = self._generation
         self._stop_motion(force=True, generation=generation)
+        self._active.clear()
         self._set_status(
+            active=False,
             state="stopped",
             message="Visual navigation stop requested."
         )
