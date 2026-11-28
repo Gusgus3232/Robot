@@ -4,11 +4,6 @@ import time
 from perception.spatial import box_iou
 
 
-OBSTACLE_LABELS = {
-    "person", "chair", "table", "couch", "sofa", "bed", "bench",
-    "bicycle", "car", "motorcycle", "bus", "truck", "potted plant",
-    "dog", "cat", "backpack", "suitcase", "box", "cabinet", "door"
-}
 
 OBSERVATION_DELAY = 0.08
 NAVIGATION_PULSE_SECONDS = 0.35
@@ -136,21 +131,6 @@ class NavigationController:
             )
         )
 
-    @staticmethod
-    def _obstacle_in_path(obstacle, width, height):
-        x1, y1, x2, y2 = obstacle["box"]
-        center_x = ((x1 + x2) / 2.0) / width
-        center_y = ((y1 + y2) / 2.0) / height
-        area = NavigationController._area_ratio(
-            obstacle["box"], width, height
-        )
-        return (
-            0.25 <= center_x <= 0.75
-            and y2 / float(height) >= 0.55
-            and center_y >= 0.55
-            and area >= 0.015
-        )
-
     def _find_target(self, target, width, height, allow_florence):
         detections = self.perception.find_target(
             target,
@@ -161,19 +141,6 @@ class NavigationController:
             for detection in detections
         ]
         return self._select_target(normalized)
-
-    def _get_obstacle(self, target_object, width, height):
-        for obj in self.perception.get_fast_objects():
-            label = str(obj.get("label", "")).lower()
-            if label not in OBSTACLE_LABELS:
-                continue
-            if obj.get("id") == target_object.get("id"):
-                continue
-            if box_iou(obj.get("box", []), target_object["box"]) > 0.30:
-                continue
-            if self._obstacle_in_path(obj, width, height):
-                return obj
-        return None
 
     def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
@@ -275,7 +242,7 @@ class NavigationController:
                 status = self.get_status()
                 final_state = status.get("state")
                 if final_state not in (
-                    "arrived", "stopped", "target_lost", "blocked", "error",
+                    "arrived", "stopped", "target_lost", "error",
                     "limit_reached"
                 ):
                     final_state = "completed"
@@ -456,15 +423,6 @@ class NavigationController:
                 target_horizontal=round(target_object["center"][0], 3)
             )
 
-            obstacle = self._get_obstacle(target_object, width, height)
-            if obstacle is not None:
-                self._stop_motion(generation=generation)
-                self._set_status(
-                    state="blocked",
-                    message=f"Fast detector sees {obstacle.get('label')} in the forward path. Motors remain stopped."
-                )
-                time.sleep(0.25)
-                continue
 
             if not self._steer_or_advance(target_object, behavior, generation):
                 if behavior == "approach":
