@@ -42,6 +42,10 @@ class FastPerception:
             except Exception:
                 self.device_name = "GPU device 0"
 
+        self.backend = "ROCm/HIP" if self.hip_version else (
+            "CUDA" if self.device == 0 else "CPU"
+        )
+
         print(f"Model location: {self.model_path}")
         print(f"YOLOE device: {self.device} ({self.device_name})")
         if self.hip_version:
@@ -181,7 +185,5 @@ class FastPerception:
             "timestamp": time.monotonic(),
             "model": "YOLOE-26s prompt-free segmentation",
             "device": self.device_name,
-            "backend": "ROCm/HIP" if self.hip_version else (
-                "CUDA" if self.device == 0 else "CPU"
-            )
+            "backend": self.backend
         }
