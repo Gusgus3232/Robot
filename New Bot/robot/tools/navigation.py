@@ -10,6 +10,8 @@ OBSTACLE_QUERY = (
 )
 
 OBSERVATION_DELAY = 0.15
+NAV_LINEAR_SPEED = 0.30
+NAV_TURN_SPEED = 0.35
 TARGET_LOST_GRACE = 1.0
 
 
@@ -33,6 +35,9 @@ class NavigationController:
         self._motion_lock = threading.Lock()
         self._worker = None
         self._last_command = None
+        self._status = "idle"
+        self._last_error = None
+        self._target = None
 
     def _inspect(self, query):
         result = self.perception.inspect_visual_input(query)
@@ -105,7 +110,7 @@ class NavigationController:
             return False
         angular = -1.0 if error > 0 else 1.0
         print(f"[NAV] Reorienting toward target. Error: {error:.2f}")
-        self._command_move(0, angular)
+        self._command_move(0, angular * NAV_TURN_SPEED)
         return True
 
     def _avoid_obstacle(self, obstacle, target):
@@ -120,7 +125,7 @@ class NavigationController:
             angular = -1.0
         direction = "left" if angular > 0 else "right"
         print(f"[NAV] Obstacle detected. Turning {direction}.")
-        self._command_move(0, angular)
+        self._command_move(0, angular * NAV_TURN_SPEED)
 
     def navigate(self, target, max_steps=None):
         target = str(target).strip()
@@ -129,7 +134,14 @@ class NavigationController:
         if self._active.is_set():
             return {"success": False, "message": "Navigation is already active."}
 
+        observation = self.perception.get_observation()
+        if observation is None:
+            return {"success": False, "status": "Camera has no current frame."}
+
         self._cancel.clear()
+        self._status = "starting"
+        self._last_error = None
+        self._target = target
         self._active.set()
         self._worker = threading.Thread(
             target=self._navigation_worker,
@@ -143,11 +155,15 @@ class NavigationController:
         try:
             self._navigation_loop(target, max_steps)
         except Exception as error:
+            self._last_error = str(error)
+            self._status = "error"
             print(f"[NAV] Navigation error: {error}")
         finally:
             self._stop_motion()
             self._active.clear()
-            print("[NAV] Navigation ended.")
+            if self._status not in ("error", "target_close", "stopped"):
+                self._status = "stopped" if self._cancel.is_set() else "ended"
+            print(f"[NAV] Navigation ended: {self._status}.")
 
     def _navigation_loop(self, target, max_steps):
         width, height = self._get_frame_dimensions()
@@ -162,6 +178,7 @@ class NavigationController:
         avoidance_count = 0
         step = 0
         target_lost_since = None
+        self._status = "searching"
         print(f"[NAV] Following target: {target}")
         self._stop_motion(force=True)
 
@@ -177,6 +194,7 @@ class NavigationController:
             if not target_detections:
                 if target_lost_since is None:
                     target_lost_since = time.monotonic()
+                    self._status = "target_not_visible"
                     print("[NAV] Target temporarily lost.")
                 if time.monotonic() - target_lost_since >= TARGET_LOST_GRACE:
                     print("[NAV] Target lost. Pausing movement.")
@@ -237,11 +255,22 @@ class NavigationController:
                 time.sleep(OBSERVATION_DELAY)
                 continue
 
-            self._command_move(1.0, 0.0)
+            self._status = "approaching"
+            self._command_move(NAV_LINEAR_SPEED, 0.0)
             time.sleep(OBSERVATION_DELAY)
+
+    def get_status(self):
+        return {
+            "active": self._active.is_set(),
+            "status": self._status,
+            "target": self._target,
+            "last_error": self._last_error,
+            "last_command": self._last_command
+        }
 
     def stop(self):
         print("[NAV] Stop requested.")
+        self._status = "stopped"
         self._cancel.set()
         self._stop_motion()
         return {"success": True, "message": "Navigation stop requested."}
