@@ -193,9 +193,9 @@ class ToolRouter:
         )
         if follow_match and "follow_object" in available_tools:
             target = follow_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an)\s+", "", target)
+            target = re.sub(r"^(?:the|a|an|that|this)\s+", "", target)
             target = re.sub(
-                r"\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                r"\s+(?:over there|over here|in front of you|ahead of you|please)\b.*$",
                 "",
                 target
             ).strip()
@@ -209,9 +209,9 @@ class ToolRouter:
         )
         if approach_match and "navigate_to_object" in available_tools:
             target = approach_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an)\s+", "", target)
+            target = re.sub(r"^(?:the|a|an|that|this)\s+", "", target)
             target = re.sub(
-                r"\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                r"\s+(?:over there|over here|in front of you|ahead of you|please)\b.*$",
                 "",
                 target
             ).strip()
