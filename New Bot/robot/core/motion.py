@@ -45,6 +45,7 @@ class MotionController:
         self._priority = 0
         self._linear = 0.0
         self._angular = 0.0
+        self._last_error = None
 
     async def _cancel_expiry_locked(self):
         task = self._expiry_task
@@ -155,6 +156,7 @@ class MotionController:
                     return
                 await self.drive.stop()
                 self._clear_motion()
+                self._last_error = None
                 self._expiry_task = None
                 print("[MOTOR] Timed movement completed; STOP sent.")
         except asyncio.CancelledError:
@@ -240,6 +242,7 @@ class MotionController:
             await self._cancel_expiry_locked()
             await self.drive.stop()
             self._clear_motion()
+            self._last_error = None
             print("[MOTOR] STOP")
             return {"stopped": True, "owner": None, "status": "Motors stopped."}
 
