@@ -365,6 +365,10 @@ class NavigationController:
                 # each fresh RT-DETR box directly rather than getting stuck.
                 allow_florence = (
                     now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
+                    or (
+                        behavior == "approach"
+                        and now - last_seen >= TARGET_LOST_GRACE
+                    )
                 )
                 candidate = self._find_target(
                     target,
