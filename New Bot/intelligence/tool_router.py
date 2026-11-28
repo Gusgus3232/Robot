@@ -188,14 +188,14 @@ class ToolRouter:
             return None
 
         follow_match = re.search(
-            r"\\b(?:keep\\s+)?(?:following|follow|track|stay\\s+with)\\b\\s+(.*)",
+            r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with)\b\s+(.*)",
             text
         )
         if follow_match and "follow_object" in available_tools:
             target = follow_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an)\\s+", "", target)
+            target = re.sub(r"^(?:the|a|an)\s+", "", target)
             target = re.sub(
-                r"\\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                r"\s+(?:over there|over here|in front of you|ahead of you|please)$",
                 "",
                 target
             ).strip()
@@ -203,15 +203,15 @@ class ToolRouter:
                 return ("follow_object", {"target": target})
 
         approach_match = re.search(
-            r"\\b(?:go\\s+(?:over\\s+)?to|drive\\s+to|move\\s+to|"
-            r"navigate\\s+to|head\\s+to|approach|reach)\\b\\s+(.*)",
+            r"\b(?:go\s+(?:over\s+)?to|drive\s+to|move\s+to|"
+            r"navigate\s+to|head\s+to|approach|reach)\b\s+(.*)",
             text
         )
         if approach_match and "navigate_to_object" in available_tools:
             target = approach_match.group(1).strip(" .,!?:;")
-            target = re.sub(r"^(?:the|a|an)\\s+", "", target)
+            target = re.sub(r"^(?:the|a|an)\s+", "", target)
             target = re.sub(
-                r"\\s+(?:over there|over here|in front of you|ahead of you|please)$",
+                r"\s+(?:over there|over here|in front of you|ahead of you|please)$",
                 "",
                 target
             ).strip()
