@@ -90,11 +90,6 @@ class PerceptionRuntime:
         )
         self._fast_thread.start()
 
-        # Florence's first load is expensive. Warm it concurrently with the
-        # fast detector so open-vocabulary requests do not pay model startup
-        # latency after the robot has already been asked to move.
-        self._hybrid.preload_florence()
-
         self._tracking_thread = threading.Thread(
             target=self._tracking_loop,
             name="robot-optical-flow-tracker",
@@ -113,8 +108,8 @@ class PerceptionRuntime:
         print("[Perception] Camera runtime started.")
         if self._debug_enabled:
             print("[Perception] Bounding-box debug window enabled (press Q to close it).")
-        print("[Perception] RT-DETR + ByteTrack loading in background.")
-        print("[Perception] Florence-2 preloading in background for fast open-vocabulary acquisition.")
+        print("[Perception] YOLOE prompt-free segmentation + ByteTrack loading in background.")
+        print("[Perception] Florence-2 remains an on-demand fallback; it is not loaded on the live perception path.")
         print("[Perception] Optical-flow tracker ready.")
 
     def _capture_loop(self):
@@ -145,7 +140,7 @@ class PerceptionRuntime:
         except Exception as error:
             self._fast_error = str(error)
             self._fast_ready.set()
-            print(f"[Perception] Fast RT-DETR unavailable: {error}")
+            print(f"[Perception] YOLOE unavailable: {error}")
             return
 
         while not self._stop_event.is_set():
@@ -217,7 +212,7 @@ class PerceptionRuntime:
                         time.monotonic() - detector_snapshot["timestamp"]
                     )
                     status = (
-                        f"RT-DETR: {len(detector_snapshot['objects'])} objects | "
+                        f"YOLOE: {len(detector_snapshot['objects'])} objects | "
                         f"Frame age: {age:.2f}s"
                     )
                     cv2.rectangle(
@@ -454,7 +449,7 @@ class PerceptionRuntime:
         }]
 
     @staticmethod
-    def _color_match(frame, box, color):
+    def _color_match(frame, box, color, object_mask=None):
         ranges = COLOR_RANGES.get(color)
         if not ranges:
             return True
@@ -471,17 +466,29 @@ class PerceptionRuntime:
             return False
 
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
-        for lower, upper in ranges:
-            mask = cv2.bitwise_or(
-                mask,
-                cv2.inRange(
-                    hsv,
-                    np.array(lower, dtype=np.uint8),
-                    np.array(upper, dtype=np.uint8)
+        valid_pixels = None
+        if object_mask is not None:
+            valid_pixels = np.asarray(object_mask, dtype=np.uint8)
+            if valid_pixels.shape != hsv.shape[:2]:
+                valid_pixels = cv2.resize(
+                    valid_pixels,
+                    (hsv.shape[1], hsv.shape[0]),
+                    interpolation=cv2.INTER_NEAREST
                 )
-            )
-        ratio = float(np.count_nonzero(mask)) / float(mask.size)
+            valid_pixels = valid_pixels > 0
+
+        samples = hsv[valid_pixels] if valid_pixels is not None else hsv.reshape(-1, 3)
+        if samples.size == 0:
+            return False
+
+        matched = 0
+        for lower, upper in ranges:
+            lower = np.asarray(lower, dtype=np.uint8)
+            upper = np.asarray(upper, dtype=np.uint8)
+            matched += int(np.count_nonzero(
+                np.all((samples >= lower) & (samples <= upper), axis=1)
+            ))
+        ratio = float(matched) / float(len(samples))
         return ratio >= 0.06
 
     def _matches_query(self, obj, query, frame):
@@ -497,18 +504,80 @@ class PerceptionRuntime:
             return False
 
         if colors and not all(
-            self._color_match(frame, obj.get("box", []), color)
+            self._color_match(
+                frame, obj.get("box", []), color, obj.get("mask")
+            )
             for color in colors
         ):
             return False
 
         return True
 
+    def reanchor_tracking_from_fast(self, tracking_id, query, reference_box):
+        """Reinitialize optical flow from a fresh YOLOE detection near its last box.
+
+        This uses the already-running detector snapshot, so it does not launch
+        another model or wait for Florence.
+        """
+        snapshot = self.get_fast_snapshot()
+        if snapshot is None or time.monotonic() - snapshot["timestamp"] > 1.5:
+            return None
+
+        frame = snapshot["image"]
+        try:
+            rx1, ry1, rx2, ry2 = [float(v) for v in reference_box]
+        except (TypeError, ValueError):
+            return None
+
+        ref_width = max(1.0, rx2 - rx1)
+        ref_height = max(1.0, ry2 - ry1)
+        ref_cx = (rx1 + rx2) / 2.0
+        ref_cy = (ry1 + ry2) / 2.0
+        diagonal = (ref_width ** 2 + ref_height ** 2) ** 0.5
+
+        candidates = []
+        for obj in snapshot["objects"]:
+            if not self._matches_query(obj, query, frame):
+                continue
+            try:
+                x1, y1, x2, y2 = [float(v) for v in obj["box"]]
+            except (KeyError, TypeError, ValueError):
+                continue
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            distance = ((cx - ref_cx) ** 2 + (cy - ref_cy) ** 2) ** 0.5
+
+            intersection = (
+                max(0.0, min(rx2, x2) - max(rx1, x1))
+                * max(0.0, min(ry2, y2) - max(ry1, y1))
+            )
+            area_a = ref_width * ref_height
+            area_b = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+            union = area_a + area_b - intersection
+            overlap = intersection / union if union > 0 else 0.0
+
+            if overlap < 0.02 and distance > max(70.0, diagonal * 0.85):
+                continue
+
+            candidate = dict(obj)
+            candidate.update({
+                "_tracking_id": tracking_id,
+                "_tracking_frame": frame,
+                "_frame_timestamp": snapshot["timestamp"],
+                "source": "yoloe_bytetrack"
+            })
+            candidates.append((overlap, -distance, candidate))
+
+        if not candidates:
+            return None
+
+        candidate = max(candidates, key=lambda item: (item[0], item[1]))[2]
+        return candidate if self.start_tracking(candidate) else None
+
     def find_target(self, query, allow_florence=True, florence_timeout=120.0):
         """
         Acquire a target from one coherent observation.
 
-        RT-DETR/ByteTrack is always preferred. Florence-2 is called only when
+        YOLOE/ByteTrack is always preferred. Florence-2 is called only when
         the fast detector has no matching target. Every returned detection
         carries the exact image used to produce its bounding box so the
         dedicated tracker can initialize against that same image.
@@ -538,7 +607,7 @@ class PerceptionRuntime:
 
         if fast_matches:
             for obj in fast_matches:
-                obj["source"] = "rtdetr_bytetrack"
+                obj["source"] = "yoloe_bytetrack"
                 obj["_tracking_frame"] = snapshot["image"]
                 obj["_frame_timestamp"] = snapshot["timestamp"]
             print(
@@ -762,13 +831,13 @@ class PerceptionRuntime:
                 "apparent_size_ratio": round(area_ratio, 4),
                 "relative_proximity_hint": proximity,
                 "frame_size": {"width": width, "height": height},
-                "source": detection.get("source", "rtdetr_bytetrack")
+                "source": detection.get("source", "yoloe_bytetrack")
             })
         return {
             "instruction": instruction,
             "detections": described_detections,
             "timestamp": observation["timestamp"],
-            "model": "Florence-2 fallback" if used_florence else "RT-DETR + ByteTrack",
+            "model": "Florence-2 fallback" if used_florence else "YOLOE + ByteTrack",
             "distance_note": (
                 "Apparent size is only a rough relative-proximity cue. "
                 "It is not metric depth or a measured physical distance."
