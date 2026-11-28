@@ -89,6 +89,8 @@ class RobotAgent:
         if explicit_sequence:
             tool_name, arguments = explicit_sequence
             print(f"[Agent] Executing deterministic sequence: {arguments}")
+            if "stop_navigation" in self.tools.list_tools():
+                self.tools.execute("stop_navigation", {})
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
             if not result.get("success"):
@@ -109,7 +111,7 @@ class RobotAgent:
         if explicit:
             tool_name, arguments = explicit
             print(f"[Agent] Executing deterministic command: {tool_name} {arguments}")
-            if tool_name == "stop_robot" and "stop_navigation" in self.tools.list_tools():
+            if tool_name in ("move_robot", "stop_robot") and "stop_navigation" in self.tools.list_tools():
                 navigation_result = self.tools.execute("stop_navigation", {})
                 print(f"[Agent] Navigation stop result: {navigation_result}")
 
@@ -225,6 +227,8 @@ class RobotAgent:
                 else:
                     print(f"\n[Agent] Calling tool: {tool_name}")
                     print(f"[Agent] Arguments: {arguments}")
+                    if tool_name in ("move_robot", "stop_robot", "execute_movement_sequence") and "stop_navigation" in self.tools.list_tools():
+                        self.tools.execute("stop_navigation", {})
                     result = self.tools.execute(tool_name, arguments)
 
                 tool_call_count += 1
