@@ -133,7 +133,7 @@ class IpWebcamVoiceInput:
                         command_started_at = now
                         last_voice_at = None
                         command_has_audio = False
-                        print("\\n[Voice] Wake phrase detected. Say your command.")
+                        print("\n[Voice] Wake phrase detected. Say your command.")
                     continue
 
                 # IP Webcam streams may not produce a clean Vosk endpoint.
@@ -163,9 +163,9 @@ class IpWebcamVoiceInput:
                 if finished:
                     if recognized and self.on_command:
                         self.on_command(recognized)
-                        print(f"\\n[Voice] Heard: {recognized}")
+                        print(f"\n[Voice] Heard: {recognized}")
                     elif not recognized:
-                        print("\\n[Voice] No command detected.")
+                        print("\n[Voice] No command detected.")
                     command_recognizer = None
                     command_started_at = None
                     last_voice_at = None
