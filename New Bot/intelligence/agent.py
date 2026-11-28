@@ -69,17 +69,17 @@ class RobotAgent:
         )
         if visual_navigation:
             tool_name, arguments = visual_navigation
-            print(f"[Agent] Executing visual behavior: {tool_name} {arguments}")
+            print(f"[Agent] Starting AI-directed goal: {arguments}")
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
             if not result.get("success"):
-                message = "I couldn't start visual navigation: " + str(result.get("error", "unknown error"))
+                message = "I couldn't start the autonomous task: " + str(result.get("error", "unknown error"))
             else:
                 payload = result.get("result", {})
                 message = (
-                    f"{payload.get('behavior', 'Visual navigation').title()} "
-                    f"behavior started for {payload.get('target', arguments.get('target'))}. "
-                    "Say 'stop' to cancel it."
+                    f"Autonomous task started: {payload.get('goal', arguments.get('goal'))}. "
+                    "I'll use the available perception and movement tools to work toward "
+                    "that goal. Say 'stop' to cancel."
                 )
             return self._record_tool_result(user_text, result, message)
 
@@ -89,8 +89,9 @@ class RobotAgent:
         if explicit_sequence:
             tool_name, arguments = explicit_sequence
             print(f"[Agent] Executing deterministic sequence: {arguments}")
-            if "stop_navigation" in self.tools.list_tools():
-                self.tools.execute("stop_navigation", {})
+            for cancel_tool in ("stop_autonomous_task", "stop_navigation"):
+                if cancel_tool in self.tools.list_tools():
+                    self.tools.execute(cancel_tool, {})
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
             if not result.get("success"):
@@ -111,9 +112,11 @@ class RobotAgent:
         if explicit:
             tool_name, arguments = explicit
             print(f"[Agent] Executing deterministic command: {tool_name} {arguments}")
-            if tool_name in ("move_robot", "stop_robot") and "stop_navigation" in self.tools.list_tools():
-                navigation_result = self.tools.execute("stop_navigation", {})
-                print(f"[Agent] Navigation stop result: {navigation_result}")
+            if tool_name in ("move_robot", "stop_robot"):
+                for cancel_tool in ("stop_autonomous_task", "stop_navigation"):
+                    if cancel_tool in self.tools.list_tools():
+                        cancel_result = self.tools.execute(cancel_tool, {})
+                        print(f"[Agent] {cancel_tool} result: {cancel_result}")
 
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
@@ -227,8 +230,10 @@ class RobotAgent:
                 else:
                     print(f"\n[Agent] Calling tool: {tool_name}")
                     print(f"[Agent] Arguments: {arguments}")
-                    if tool_name in ("move_robot", "stop_robot", "execute_movement_sequence") and "stop_navigation" in self.tools.list_tools():
-                        self.tools.execute("stop_navigation", {})
+                    if tool_name in ("move_robot", "stop_robot", "execute_movement_sequence"):
+                        for cancel_tool in ("stop_autonomous_task", "stop_navigation"):
+                            if cancel_tool in self.tools.list_tools():
+                                self.tools.execute(cancel_tool, {})
                     result = self.tools.execute(tool_name, arguments)
 
                 tool_call_count += 1
