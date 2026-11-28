@@ -32,9 +32,12 @@ class PerceptionRuntime:
         self._frame = None
         self._frame_timestamp = 0.0
         self._frame_lock = threading.Lock()
+        self._fast_snapshot_lock = threading.Lock()
+        self._fast_snapshot = None
 
         self._inference_lock = threading.Lock()
         self._tracking_lock = threading.Lock()
+        self._tracking_last_timestamp = {}
         self._stop_event = threading.Event()
         self._capture_thread = None
         self._fast_thread = None
@@ -128,7 +131,19 @@ class PerceptionRuntime:
 
             try:
                 result = self._fast_perception.process(observation["image"])
-                self._hybrid.update_fast(result.get("objects", []))
+                fast_objects = [
+                    dict(obj) for obj in result.get("objects", [])
+                ]
+                self._hybrid.update_fast(fast_objects)
+                # Keep detections and their source frame together. Navigation
+                # must never initialize a tracker from a box produced on a
+                # different camera frame.
+                with self._fast_snapshot_lock:
+                    self._fast_snapshot = {
+                        "image": observation["image"].copy(),
+                        "timestamp": timestamp,
+                        "objects": fast_objects
+                    }
                 self._fast_error = None
                 self._fast_frame_ready.set()
                 self._fast_inference_time = result.get("inference_time")
@@ -166,6 +181,18 @@ class PerceptionRuntime:
 
     def get_fast_objects(self):
         return self._hybrid.get_objects()
+
+    def get_fast_snapshot(self):
+        """Return one coherent detector result and the exact frame it analyzed."""
+        with self._fast_snapshot_lock:
+            snapshot = self._fast_snapshot
+            if snapshot is None:
+                return None
+            return {
+                "image": snapshot["image"].copy(),
+                "timestamp": snapshot["timestamp"],
+                "objects": [dict(obj) for obj in snapshot["objects"]]
+            }
 
     def get_status(self):
         with self._frame_lock:
@@ -264,7 +291,14 @@ class PerceptionRuntime:
         return True
 
     def find_target(self, query, allow_florence=True, florence_timeout=120.0):
-        """Fast-first target acquisition; Florence runs only when fast lookup misses."""
+        """
+        Acquire a target from one coherent observation.
+
+        RT-DETR/ByteTrack is always preferred. Florence-2 is called only when
+        the fast detector has no matching target. Every returned detection
+        carries the exact image used to produce its bounding box so the
+        dedicated tracker can initialize against that same image.
+        """
         if not isinstance(query, str) or not query.strip():
             raise ValueError("A target description is required.")
 
@@ -273,25 +307,47 @@ class PerceptionRuntime:
         if self._fast_ready.is_set() and self._fast_error is None:
             self._fast_frame_ready.wait(timeout=5.0)
 
-        frame = self.get_latest_frame()
-        if frame is None:
-            raise RuntimeError("No camera frame is available.")
+        snapshot = self.get_fast_snapshot()
+        now = time.monotonic()
+        fast_matches = []
 
-        fast_matches = [
-            dict(obj)
-            for obj in self.get_fast_objects()
-            if self._matches_query(obj, query, frame)
-        ]
+        if (
+            snapshot is not None
+            and now - snapshot["timestamp"] <= 3.0
+        ):
+            frame = snapshot["image"]
+            fast_matches = [
+                dict(obj)
+                for obj in snapshot["objects"]
+                if self._matches_query(obj, query, frame)
+            ]
+
         if fast_matches:
             for obj in fast_matches:
                 obj["source"] = "rtdetr_bytetrack"
-            print(f"[Perception] Fast model found {len(fast_matches)} match(es) for '{query}'.")
+                obj["_tracking_frame"] = snapshot["image"]
+                obj["_frame_timestamp"] = snapshot["timestamp"]
+            print(
+                f"[Perception] Fast model found {len(fast_matches)} "
+                f"match(es) for '{query}'."
+            )
             return fast_matches
 
         if not allow_florence:
             return []
 
-        print(f"[Perception] Fast model found no match for '{query}'; invoking Florence-2 fallback.")
+        # Florence uses a fresh camera frame, and its detections retain that
+        # frame for exact tracker initialization after inference completes.
+        observation = self.get_observation()
+        if observation is None:
+            raise RuntimeError("No camera frame is available.")
+        frame = observation["image"]
+        frame_timestamp = observation["timestamp"]
+
+        print(
+            f"[Perception] Fast model found no fresh match for '{query}'; "
+            "invoking Florence-2 fallback."
+        )
         with self._inference_lock:
             future = self._hybrid.request_florence(frame, query)
             result = future.result(timeout=florence_timeout)
@@ -302,70 +358,89 @@ class PerceptionRuntime:
             detections.append({
                 **detection,
                 "id": object_id,
-                "source": "florence2"
+                "source": "florence2",
+                "_tracking_frame": frame,
+                "_frame_timestamp": frame_timestamp
             })
 
-        print(f"[Perception] Florence fallback returned {len(detections)} match(es).")
+        print(
+            f"[Perception] Florence fallback returned {len(detections)} "
+            "match(es)."
+        )
         return detections
 
     def start_tracking(self, target):
-        object_id = target.get("id")
+        """Initialize the dedicated optical-flow tracker on the detection frame."""
+        object_id = target.get("_tracking_id", target.get("id"))
         if object_id is None:
             return False
 
-        observation = self.get_observation()
-        if observation is None:
-            return False
+        frame = target.get("_tracking_frame")
+        frame_timestamp = target.get("_frame_timestamp")
+        if frame is None:
+            observation = self.get_observation()
+            if observation is None:
+                return False
+            frame = observation["image"]
+            frame_timestamp = observation["timestamp"]
 
         with self._tracking_lock:
             self._flow_tracker.remove_object(object_id)
             started = self._flow_tracker.add_object(
-                observation["image"],
+                frame,
                 object_id,
                 target.get("label", "target"),
                 target.get("box", [])
             )
             if started:
-                self._flow_last_timestamp = observation["timestamp"]
+                self._tracking_last_timestamp[object_id] = (
+                    float(frame_timestamp or time.monotonic())
+                )
                 self._tracked_cache[object_id] = {
-                    **target,
-                    "tracking": True
+                    key: value for key, value in target.items()
+                    if key != "_tracking_frame"
                 }
+            else:
+                self._tracking_last_timestamp.pop(object_id, None)
+                self._tracked_cache.pop(object_id, None)
             return started
 
     def get_tracked_target(self, object_id):
+        """Advance one target tracker at most once per newly captured frame."""
         observation = self.get_observation()
         if observation is None:
             return None
 
         with self._tracking_lock:
-            if observation["timestamp"] <= self._flow_last_timestamp:
+            last_timestamp = self._tracking_last_timestamp.get(object_id)
+            if last_timestamp is None:
+                return None
+
+            if observation["timestamp"] <= last_timestamp:
                 cached = self._tracked_cache.get(object_id)
                 return dict(cached) if cached is not None else None
 
-            self._flow_last_timestamp = observation["timestamp"]
             updated = self._flow_tracker.update(
                 observation["image"],
                 object_ids=[object_id]
             )
+            self._tracking_last_timestamp[object_id] = observation["timestamp"]
 
             if not updated:
                 self._tracked_cache[object_id] = None
                 return None
 
             tracked = updated[0]
-            self._hybrid.world.update_tracked([tracked])
-            fast_objects = self._hybrid.get_objects()
-            world_object = next(
-                (obj for obj in fast_objects if obj.get("id") == object_id),
-                {}
-            )
+            previous = self._tracked_cache.get(object_id) or {}
             result = {
-                **world_object,
+                **previous,
                 **tracked,
-                "confidence": world_object.get("confidence", 0.0),
-                "tracking": True
+                "confidence": previous.get("confidence", 0.0),
+                "source": "optical_flow",
+                "tracking": True,
+                "_frame_timestamp": observation["timestamp"]
             }
+            result.pop("_tracking_frame", None)
             self._tracked_cache[object_id] = result
             return dict(result)
 
@@ -373,6 +448,7 @@ class PerceptionRuntime:
         with self._tracking_lock:
             self._flow_tracker.remove_object(object_id)
             self._tracked_cache.pop(object_id, None)
+            self._tracking_last_timestamp.pop(object_id, None)
 
     def _get_florence(self):
         with self._hybrid.florence_lock:
