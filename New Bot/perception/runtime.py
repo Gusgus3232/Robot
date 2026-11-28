@@ -144,9 +144,8 @@ class PerceptionRuntime:
                     dict(obj) for obj in result.get("objects", [])
                 ]
                 self._hybrid.update_fast(fast_objects)
-                # Keep detections and their source frame together. Navigation
-                # must never initialize a tracker from a box produced on a
-                # different camera frame.
+                # Keep detections and their source frame together so every
+                # bounding-box measurement is tied to the exact image analyzed.
                 with self._fast_snapshot_lock:
                     self._fast_snapshot = {
                         "image": observation["image"].copy(),
