@@ -1,0 +1,9 @@
+-r requirements.txt
+
+# Optional visual recognition stack (Florence-2)
+torch
+torchvision
+transformers
+Pillow
+timm
+einops
