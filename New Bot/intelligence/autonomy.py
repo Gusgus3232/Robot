@@ -312,13 +312,14 @@ class AutonomousTaskRunner:
                 fresh, camera_status = self._camera_is_fresh()
                 if not fresh:
                     self._stop_if_current(generation)
-                    self._set_status(
-                        state="error",
-                        message=(
-                            "Autonomous task stopped: camera is unavailable or stale "
-                            f"({camera_status.get('frame_age_seconds')!r}s)."
-                        ),
-                    )
+                    if generation == self._generation:
+                        self._set_status(
+                            state="error",
+                            message=(
+                                "Autonomous task stopped: camera is unavailable or stale "
+                                f"({camera_status.get('frame_age_seconds')!r}s)."
+                            ),
+                        )
                     break
 
                 self._set_status(state="thinking", message="AI evaluating the latest observations.")
@@ -335,11 +336,13 @@ class AutonomousTaskRunner:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
                         self._stop_if_current(generation)
-                        self._set_status(state="completed", message=answer[len("TASK_COMPLETE:"):].strip() or "Goal completed.")
+                        if generation == self._generation:
+                            self._set_status(state="completed", message=answer[len("TASK_COMPLETE:"):].strip() or "Goal completed.")
                         break
                     if answer.startswith("TASK_ABORT:"):
                         self._stop_if_current(generation)
-                        self._set_status(state="aborted", message=answer[len("TASK_ABORT:"):].strip() or "Task safely abandoned.")
+                        if generation == self._generation:
+                            self._set_status(state="aborted", message=answer[len("TASK_ABORT:"):].strip() or "Task safely abandoned.")
                         break
 
                     idle_decisions += 1
@@ -353,10 +356,11 @@ class AutonomousTaskRunner:
                     })
                     if idle_decisions >= 3:
                         self._stop_if_current(generation)
-                        self._set_status(
-                            state="error",
-                            message="AI repeatedly returned without selecting an action; robot stopped.",
-                        )
+                        if generation == self._generation:
+                            self._set_status(
+                                state="error",
+                                message="AI repeatedly returned without selecting an action; robot stopped.",
+                            )
                         break
                     continue
 
@@ -410,10 +414,11 @@ class AutonomousTaskRunner:
                         consecutive_failures += 1
                         if consecutive_failures >= 5:
                             self._stop_if_current(generation)
-                            self._set_status(
-                                state="error",
-                                message="Repeated tool failures; robot stopped for safety.",
-                            )
+                            if generation == self._generation:
+                                self._set_status(
+                                    state="error",
+                                    message="Repeated tool failures; robot stopped for safety.",
+                                )
                             return
 
                 # Keep recent action/observation context without allowing an
@@ -425,7 +430,8 @@ class AutonomousTaskRunner:
         except Exception as error:
             print(f"[AUTONOMY] Task error: {type(error).__name__}: {error}", flush=True)
             self._stop_if_current(generation)
-            self._set_status(state="error", message=f"{type(error).__name__}: {error}")
+            if generation == self._generation:
+                self._set_status(state="error", message=f"{type(error).__name__}: {error}")
         finally:
             # Do not let an old worker stop a newer task's movement.
             if generation == self._generation:
