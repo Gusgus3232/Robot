@@ -667,6 +667,23 @@ class NavigationTools:
         )
 
     def drive_toward_target(self, target, stop_area_ratio=None, maintain_target=False):
+        current = self.controller.get_status()
+        if current.get("active"):
+            if str(current.get("target", "")).strip().lower() == str(target).strip().lower():
+                return {
+                    "success": True,
+                    "status": "already_running",
+                    "target": target,
+                    "message": "Visual navigation for this target is already active.",
+                }
+            return {
+                "success": False,
+                "message": (
+                    "Another visual-navigation target is active. Call stop_robot "
+                    "before replacing it."
+                ),
+                "active_target": current.get("target"),
+            }
         return self.controller.navigate(
             target=target,
             behavior="follow" if maintain_target else "approach",
