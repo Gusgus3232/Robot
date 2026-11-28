@@ -24,7 +24,7 @@ COLOR_WORDS = set(COLOR_RANGES)
 
 
 class PerceptionRuntime:
-    """Live camera and continuous YOLOE + ByteTrack perception."""
+    """Live camera and continuous text-prompted YOLOE + ByteTrack perception."""
 
     def __init__(self, camera_source):
         self.camera = Camera(source=camera_source)
@@ -93,7 +93,7 @@ class PerceptionRuntime:
         print("[Perception] Camera runtime started.")
         if self._debug_enabled:
             print("[Perception] Bounding-box debug window enabled (press Q to close it).")
-        print("[Perception] YOLOE prompt-free segmentation + ByteTrack loading in background.")
+        print("[Perception] Text-prompted YOLOE segmentation + ByteTrack loading in background.")
         print("[Perception] YOLOE + ByteTrack is the sole object detection and tracking system.")
 
     def _capture_loop(self):
@@ -363,10 +363,16 @@ class PerceptionRuntime:
 
         label_words = set(label.replace("-", " ").replace("_", " ").split())
         aliases = {
-            "stairs": {"stair", "stairs", "staircase", "stairway", "steps"},
             "stair": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "stairs": {"stair", "stairs", "staircase", "stairway", "steps"},
             "staircase": {"stair", "stairs", "staircase", "stairway", "steps"},
             "stairway": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "step": {"stair", "stairs", "staircase", "stairway", "steps"},
+            "piano": {"piano"},
+            "sofa": {"sofa", "couch", "loveseat"},
+            "couch": {"sofa", "couch", "loveseat"},
+            "tv": {"television"},
+            "television": {"television"},
         }
         if nouns and not any(
             word == label
