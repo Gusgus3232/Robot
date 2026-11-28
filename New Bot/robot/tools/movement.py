@@ -54,8 +54,7 @@ class MovementTools:
                     "angular": {"type": "number", "minimum": -1, "maximum": 1},
                     "duration": {
                         "type": "number", "exclusiveMinimum": 0,
-                        "maximum": 10,
-                        "description": "Optional duration in seconds; omit for continuous movement."
+                        "description": "Optional duration in seconds with no fixed 10-second limit; omit for continuous movement."
                     }
                 },
                 "required": ["linear", "angular"]
@@ -77,7 +76,7 @@ class MovementTools:
                         "type": "array",
                         "description": (
                             "Ordered movement steps. Each object has linear "
-                            "(-1..1), angular (-1..1), and duration (0..10 seconds)."
+                            "(-1..1), angular (-1..1), and a finite positive duration in seconds."
                         ),
                         "items": {
                             "type": "object",
