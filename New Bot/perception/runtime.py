@@ -1,11 +1,31 @@
-
 import threading
 import time
 
+import cv2
+import numpy as np
+
 from perception.camera import Camera
+from perception.hybrid import HybridPerception
+from perception.object_tracker import FlowObjectTracker
+
+
+COLOR_RANGES = {
+    "red": (((0, 80, 50), (10, 255, 255)), ((170, 80, 50), (180, 255, 255))),
+    "orange": (((8, 90, 70), (22, 255, 255)),),
+    "yellow": (((20, 80, 70), (38, 255, 255)),),
+    "green": (((36, 55, 45), (88, 255, 255)),),
+    "blue": (((90, 65, 45), (135, 255, 255)),),
+    "purple": (((125, 45, 35), (160, 255, 255)),),
+    "black": (((0, 0, 0), (180, 255, 55)),),
+    "white": (((0, 0, 185), (180, 55, 255)),),
+}
+
+COLOR_WORDS = set(COLOR_RANGES)
 
 
 class PerceptionRuntime:
+    """Live camera, fast RT-DETR perception, on-demand Florence, and flow tracking."""
+
     def __init__(self, camera_source):
         self.camera = Camera(source=camera_source)
 
@@ -14,22 +34,31 @@ class PerceptionRuntime:
         self._frame_lock = threading.Lock()
 
         self._inference_lock = threading.Lock()
+        self._tracking_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._capture_thread = None
+        self._fast_thread = None
 
         self._connected = False
         self._running = False
         self._error = None
 
-        # Load the expensive vision model only when first needed.
-        self._perception = None
+        self._hybrid = HybridPerception()
+        self._flow_tracker = FlowObjectTracker()
+        self._flow_last_timestamp = 0.0
+        self._tracked_cache = {}
+        self._fast_perception = None
+        self._fast_ready = threading.Event()
+        self._fast_error = None
+        self._fast_inference_time = None
+        self._fast_fps = None
+        self._fast_last_timestamp = 0.0
 
     def start(self):
         if self._running:
             return
 
         self.camera.connect()
-
         self._stop_event.clear()
         self._connected = True
         self._running = True
@@ -37,17 +66,27 @@ class PerceptionRuntime:
 
         self._capture_thread = threading.Thread(
             target=self._capture_loop,
+            name="robot-camera-capture",
             daemon=True
         )
         self._capture_thread.start()
 
+        self._fast_thread = threading.Thread(
+            target=self._fast_loop,
+            name="robot-fast-perception",
+            daemon=True
+        )
+        self._fast_thread.start()
+
         print("[Perception] Camera runtime started.")
+        print("[Perception] RT-DETR + ByteTrack loading in background.")
+        print("[Perception] Florence-2 remains on-demand only.")
+        print("[Perception] Optical-flow tracker ready.")
 
     def _capture_loop(self):
         while not self._stop_event.is_set():
             try:
                 observation = self.camera.read()
-
                 if observation is None or observation.image is None:
                     time.sleep(0.01)
                     continue
@@ -64,27 +103,60 @@ class PerceptionRuntime:
         self._running = False
         self._connected = False
 
+    def _fast_loop(self):
+        try:
+            from perception.fast_detector import FastPerception
+            self._fast_perception = FastPerception()
+            self._fast_ready.set()
+        except Exception as error:
+            self._fast_error = str(error)
+            self._fast_ready.set()
+            print(f"[Perception] Fast RT-DETR unavailable: {error}")
+            return
+
+        while not self._stop_event.is_set():
+            observation = self.get_observation()
+            if observation is None:
+                time.sleep(0.02)
+                continue
+
+            timestamp = observation["timestamp"]
+            if timestamp <= self._fast_last_timestamp:
+                time.sleep(0.005)
+                continue
+
+            try:
+                result = self._fast_perception.process(observation["image"])
+                self._hybrid.update_fast(result.get("objects", []))
+                self._fast_inference_time = result.get("inference_time")
+                self._fast_fps = result.get("inference_fps")
+                self._fast_last_timestamp = timestamp
+            except Exception as error:
+                self._fast_error = str(error)
+                print(f"[Perception] Fast detector error: {error}")
+                time.sleep(0.1)
+
     def get_latest_frame(self):
         with self._frame_lock:
             if self._frame is None:
                 return None
-
             return self._frame.copy()
 
     def get_observation(self):
         with self._frame_lock:
             if self._frame is None:
                 return None
-
             return {
                 "image": self._frame.copy(),
                 "timestamp": self._frame_timestamp
             }
 
+    def get_fast_objects(self):
+        return self._hybrid.get_objects()
+
     def get_status(self):
         with self._frame_lock:
             age = None
-
             if self._frame_timestamp:
                 age = time.monotonic() - self._frame_timestamp
 
@@ -94,27 +166,203 @@ class PerceptionRuntime:
             "has_frame": self._frame is not None,
             "frame_age_seconds": age,
             "error": self._error,
-            "perception_model_loaded": self._perception is not None
+            "fast_model_loaded": self._fast_perception is not None,
+            "fast_model_ready": self._fast_ready.is_set() and self._fast_error is None,
+            "fast_model_error": self._fast_error,
+            "fast_inference_seconds": self._fast_inference_time,
+            "fast_inference_fps": self._fast_fps,
+            "fast_objects": len(self.get_fast_objects()),
+            "florence_loaded": self._hybrid.florence_system is not None,
+            "flow_tracked_objects": len(self._flow_tracker.objects)
         }
 
-    def _get_perception(self):
-        if self._perception is None:
-            from perception.system import PerceptionSystem
+    @staticmethod
+    def _query_parts(query):
+        words = [
+            word.strip(".,!?;:").lower()
+            for word in str(query).lower().split()
+        ]
+        return [word for word in words if word not in {
+            "the", "a", "an", "that", "this", "over", "there",
+            "here", "please", "near", "in", "front", "of", "you",
+            "ahead", "find", "look", "for", "object"
+        }]
 
-            print("[Perception] Initializing visual model...")
-            self._perception = PerceptionSystem()
-            print("[Perception] Visual model ready.")
+    @staticmethod
+    def _color_match(frame, box, color):
+        ranges = COLOR_RANGES.get(color)
+        if not ranges:
+            return True
 
-        return self._perception
+        height, width = frame.shape[:2]
+        x1, y1, x2, y2 = [int(value) for value in box]
+        x1, x2 = max(0, x1), min(width, x2)
+        y1, y2 = max(0, y1), min(height, y2)
+        if x2 <= x1 or y2 <= y1:
+            return False
+
+        roi = frame[y1:y2, x1:x2]
+        if roi.size == 0:
+            return False
+
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
+        for lower, upper in ranges:
+            mask = cv2.bitwise_or(
+                mask,
+                cv2.inRange(
+                    hsv,
+                    np.array(lower, dtype=np.uint8),
+                    np.array(upper, dtype=np.uint8)
+                )
+            )
+        ratio = float(np.count_nonzero(mask)) / float(mask.size)
+        return ratio >= 0.06
+
+    def _matches_query(self, obj, query, frame):
+        parts = self._query_parts(query)
+        label = str(obj.get("label", "")).lower()
+        colors = [word for word in parts if word in COLOR_WORDS]
+        nouns = [word for word in parts if word not in COLOR_WORDS]
+
+        if nouns and not any(
+            word == label or word in label or label in word
+            for word in nouns
+        ):
+            return False
+
+        if colors and not all(
+            self._color_match(frame, obj.get("box", []), color)
+            for color in colors
+        ):
+            return False
+
+        return True
+
+    def find_target(self, query, allow_florence=True, florence_timeout=120.0):
+        """Fast-first target acquisition; Florence runs only when fast lookup misses."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("A target description is required.")
+
+        if not self._fast_ready.is_set():
+            self._fast_ready.wait(timeout=30.0)
+
+        frame = self.get_latest_frame()
+        if frame is None:
+            raise RuntimeError("No camera frame is available.")
+
+        fast_matches = [
+            dict(obj)
+            for obj in self.get_fast_objects()
+            if self._matches_query(obj, query, frame)
+        ]
+        if fast_matches:
+            for obj in fast_matches:
+                obj["source"] = "rtdetr_bytetrack"
+            print(f"[Perception] Fast model found {len(fast_matches)} match(es) for '{query}'.")
+            return fast_matches
+
+        if not allow_florence:
+            return []
+
+        print(f"[Perception] Fast model found no match for '{query}'; invoking Florence-2 fallback.")
+        with self._inference_lock:
+            future = self._hybrid.request_florence(frame, query)
+            result = future.result(timeout=florence_timeout)
+
+        detections = []
+        for detection in result.get("detections", []):
+            object_id = self._hybrid.world.register_discovered(detection)
+            detections.append({
+                **detection,
+                "id": object_id,
+                "source": "florence2"
+            })
+
+        print(f"[Perception] Florence fallback returned {len(detections)} match(es).")
+        return detections
+
+    def start_tracking(self, target):
+        object_id = target.get("id")
+        if object_id is None:
+            return False
+
+        observation = self.get_observation()
+        if observation is None:
+            return False
+
+        with self._tracking_lock:
+            self._flow_tracker.remove_object(object_id)
+            started = self._flow_tracker.add_object(
+                observation["image"],
+                object_id,
+                target.get("label", "target"),
+                target.get("box", [])
+            )
+            if started:
+                self._flow_last_timestamp = observation["timestamp"]
+                self._tracked_cache[object_id] = {
+                    **target,
+                    "tracking": True
+                }
+            return started
+
+    def get_tracked_target(self, object_id):
+        observation = self.get_observation()
+        if observation is None:
+            return None
+
+        with self._tracking_lock:
+            if observation["timestamp"] <= self._flow_last_timestamp:
+                cached = self._tracked_cache.get(object_id)
+                return dict(cached) if cached is not None else None
+
+            self._flow_last_timestamp = observation["timestamp"]
+            updated = self._flow_tracker.update(
+                observation["image"],
+                object_ids=[object_id]
+            )
+
+            if not updated:
+                self._tracked_cache[object_id] = None
+                return None
+
+            tracked = updated[0]
+            self._hybrid.world.update_tracked([tracked])
+            fast_objects = self._hybrid.get_objects()
+            world_object = next(
+                (obj for obj in fast_objects if obj.get("id") == object_id),
+                {}
+            )
+            result = {
+                **world_object,
+                **tracked,
+                "confidence": world_object.get("confidence", 0.0),
+                "tracking": True
+            }
+            self._tracked_cache[object_id] = result
+            return dict(result)
+
+    def stop_tracking(self, object_id):
+        with self._tracking_lock:
+            self._flow_tracker.remove_object(object_id)
+            self._tracked_cache.pop(object_id, None)
+
+    def _get_florence(self):
+        with self._hybrid.florence_lock:
+            if self._hybrid.florence_system is None:
+                from perception.system import PerceptionSystem
+                print("[Perception] Initializing Florence-2 on demand...")
+                self._hybrid.florence_system = PerceptionSystem()
+        return self._hybrid.florence_system
 
     def describe_scene(self):
         observation = self.get_observation()
-
         if observation is None:
             raise RuntimeError("No camera frame is available.")
 
         with self._inference_lock:
-            perception = self._get_perception()
+            perception = self._get_florence()
             caption = perception.describe(observation["image"])
 
         return {
@@ -127,19 +375,17 @@ class PerceptionRuntime:
             raise ValueError("A visual instruction is required.")
 
         observation = self.get_observation()
-
         if observation is None:
             raise RuntimeError("No camera frame is available.")
 
         with self._inference_lock:
-            perception = self._get_perception()
+            perception = self._get_florence()
             result = perception.detect(
                 observation["image"],
                 query=instruction
             )
 
         detections = []
-
         for detection in result.detections:
             detections.append({
                 "label": detection.label,
@@ -158,16 +404,18 @@ class PerceptionRuntime:
 
     def stop(self):
         if not self._running and not self._connected:
+            self._hybrid.close()
             return
 
         self._stop_event.set()
 
-        if self._capture_thread is not None:
-            self._capture_thread.join(timeout=3.0)
+        for thread in (self._capture_thread, self._fast_thread):
+            if thread is not None:
+                thread.join(timeout=5.0)
 
         self.camera.disconnect()
-
         self._running = False
         self._connected = False
+        self._hybrid.close()
 
         print("[Perception] Runtime stopped.")
