@@ -26,6 +26,20 @@ class RobotAgent:
     def reset_conversation(self):
         self.messages = [self.messages[0]]
 
+    @staticmethod
+    def _tool_succeeded(result):
+        if not isinstance(result, dict) or not result.get("success"):
+            return False
+        payload = result.get("result")
+        return not isinstance(payload, dict) or payload.get("success", True) is not False
+
+    @staticmethod
+    def _tool_error(result, fallback="unknown error"):
+        payload = result.get("result")
+        if isinstance(payload, dict):
+            return payload.get("message") or payload.get("error") or result.get("error") or fallback
+        return result.get("error", fallback)
+
     def _record_tool_result(self, user_text, result, response_text):
         self.messages.append({"role": "user", "content": user_text})
         self.messages.append({
@@ -72,8 +86,10 @@ class RobotAgent:
             print(f"[Agent] Starting AI-directed goal: {arguments}")
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
-            if not result.get("success"):
-                message = "I couldn't start the autonomous task: " + str(result.get("error", "unknown error"))
+            if not self._tool_succeeded(result):
+                message = "I couldn't start the autonomous task: " + str(
+                    self._tool_error(result)
+                )
             else:
                 payload = result.get("result", {})
                 message = (
@@ -94,8 +110,10 @@ class RobotAgent:
                     self.tools.execute(cancel_tool, {})
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
-            if not result.get("success"):
-                message = "I couldn't start that movement sequence: " + str(result.get("error", "unknown error"))
+            if not self._tool_succeeded(result):
+                message = "I couldn't start that movement sequence: " + str(
+                    self._tool_error(result)
+                )
             else:
                 payload = result.get("result", {})
                 message = (
@@ -121,8 +139,10 @@ class RobotAgent:
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
 
-            if not result.get("success"):
-                message = "I couldn't execute that command: " + str(result.get("error", "unknown error"))
+            if not self._tool_succeeded(result):
+                message = "I couldn't execute that command: " + str(
+                    self._tool_error(result)
+                )
             else:
                 payload = result.get("result", {})
                 if tool_name == "stop_robot":
