@@ -1,3 +1,4 @@
+from pathlib import Path
 
 from intelligence.providers.ollama import OllamaProvider
 from intelligence.agent import RobotAgent
@@ -10,9 +11,17 @@ from robot.tools.navigation import NavigationController
 
 from perception.runtime import PerceptionRuntime
 from perception.tools import register_perception_tools
+from voice_input import IpWebcamVoiceInput
 
 
 CAMERA_URL = "http://192.168.0.85:8080/video"
+CAMERA_AUDIO_URL = "http://192.168.0.85:8080/audio.wav"
+VOICE_MODEL_PATH = (
+    Path(__file__).resolve().parent
+    / "models"
+    / "vosk-model-small-en-us-0.15"
+)
+VOICE_WAKE_PHRASE = "hey robot"
 
 
 def get_robot_status():
@@ -62,7 +71,6 @@ def build_robot():
 
         print("Motor controller connected.")
 
-        # Create the spatial navigation system.
         navigation = NavigationController(
             perception=runtime,
             movement=movement_tools,
@@ -101,9 +109,7 @@ def build_robot():
             handler=navigation.navigate
         )
 
-        provider = OllamaProvider(
-            model="llama3.1:latest"
-        )
+        provider = OllamaProvider(model="llama3.1:latest")
 
         agent = RobotAgent(
             provider=provider,
@@ -112,7 +118,12 @@ def build_robot():
             max_tool_calls=5
         )
 
-        conversation = RobotConversation(agent)
+        voice_input = IpWebcamVoiceInput(
+            audio_url=CAMERA_AUDIO_URL,
+            model_path=VOICE_MODEL_PATH,
+            wake_phrase=VOICE_WAKE_PHRASE,
+        )
+        conversation = RobotConversation(agent, voice_input=voice_input)
 
         print("\nAutonomous Robot initialized.")
         print("Camera input:", runtime.get_status())
