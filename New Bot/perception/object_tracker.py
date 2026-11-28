@@ -132,15 +132,18 @@ class FlowObjectTracker:
             obj["lost_frames"] += 1
             return None
 
-        transform, inlier_mask = cv2.estimateAffinePartial2D(
-            old_valid,
-            new_valid,
-            method=cv2.RANSAC,
-            ransacReprojThreshold=4.0,
-            maxIters=500,
-            confidence=0.90,
-            refineIters=5
-        )
+        try:
+            transform, inlier_mask = cv2.estimateAffinePartial2D(
+                old_valid,
+                new_valid,
+                method=cv2.RANSAC,
+                ransacReprojThreshold=4.0,
+                maxIters=500,
+                confidence=0.90,
+                refineIters=5
+            )
+        except cv2.error:
+            transform, inlier_mask = None, None
 
         if transform is not None:
             scale = float(np.hypot(transform[0, 0], transform[1, 0]))
