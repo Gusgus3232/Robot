@@ -4,6 +4,7 @@ Requires ffmpeg on PATH and the Vosk small English model. Audio remains local:
 the phone streams to this computer and Vosk performs recognition offline.
 """
 import json
+from array import array
 import shutil
 import subprocess
 import threading
@@ -107,6 +108,11 @@ class IpWebcamVoiceInput:
             model, 16000, json.dumps([self.wake_phrase, "[unk]"])
         )
         command_recognizer = None
+        command_started_at = None
+        last_voice_at = None
+        command_has_audio = False
+        silence_seconds = 1.4
+        no_speech_timeout = 8.0
         print("[Voice] Listening for wake phrase...")
 
         try:
@@ -115,6 +121,7 @@ class IpWebcamVoiceInput:
                 if not audio:
                     raise RuntimeError("IP Webcam audio stream ended")
 
+                now = time.monotonic()
                 if command_recognizer is None:
                     if wake_recognizer.AcceptWaveform(audio):
                         heard = json.loads(wake_recognizer.Result()).get("text", "")
@@ -123,19 +130,50 @@ class IpWebcamVoiceInput:
 
                     if self.wake_phrase in heard.lower():
                         command_recognizer = recognizer_type(model, 16000)
-                        print("\n[Voice] Wake phrase detected. Say your command.")
+                        command_started_at = now
+                        last_voice_at = None
+                        command_has_audio = False
+                        print("\\n[Voice] Wake phrase detected. Say your command.")
                     continue
 
+                # IP Webcam streams may not produce a clean Vosk endpoint.
+                # A quiet-gap fallback ensures we return to wake-word mode.
+                samples = array("h")
+                samples.frombytes(audio[:len(audio) - (len(audio) % 2)])
+                average_level = (
+                    sum(abs(sample) for sample in samples) / len(samples)
+                    if samples else 0
+                )
+                if average_level >= 300:
+                    command_has_audio = True
+                    last_voice_at = now
+
                 if command_recognizer.AcceptWaveform(audio):
-                    text = json.loads(command_recognizer.Result()).get("text", "").strip()
-                    if text and self.on_command:
-                        self.on_command(text)
-                        print(f"\n[Voice] Heard: {text}")
-                        print("[Voice] Listening for wake phrase...")
+                    recognized = json.loads(command_recognizer.Result()).get("text", "").strip()
+                    finished = True
+                elif command_has_audio and last_voice_at is not None and now - last_voice_at >= silence_seconds:
+                    recognized = json.loads(command_recognizer.FinalResult()).get("text", "").strip()
+                    finished = True
+                elif not command_has_audio and command_started_at is not None and now - command_started_at >= no_speech_timeout:
+                    recognized = ""
+                    finished = True
+                else:
+                    finished = False
+
+                if finished:
+                    if recognized and self.on_command:
+                        self.on_command(recognized)
+                        print(f"\\n[Voice] Heard: {recognized}")
+                    elif not recognized:
+                        print("\\n[Voice] No command detected.")
                     command_recognizer = None
+                    command_started_at = None
+                    last_voice_at = None
+                    command_has_audio = False
                     wake_recognizer = recognizer_type(
                         model, 16000, json.dumps([self.wake_phrase, "[unk]"])
                     )
+                    print("[Voice] Listening for wake phrase...")
         finally:
             if self._process and self._process.poll() is None:
                 self._process.terminate()
