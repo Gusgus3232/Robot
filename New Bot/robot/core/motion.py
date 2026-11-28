@@ -35,8 +35,12 @@ class MotionController:
 
     async def connect(self):
         await self.drive.connect()
-        # Establish a known safe motor state after every BLE connection.
-        await self.drive.stop()
+        try:
+            # Establish a known safe motor state after every BLE connection.
+            await self.drive.stop()
+        except Exception:
+            await self.drive.disconnect()
+            raise
         self._owner = None
         self._priority = 0
         self._linear = 0.0
