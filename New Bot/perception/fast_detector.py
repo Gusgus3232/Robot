@@ -114,7 +114,7 @@ class FastPerception:
             conf=self.confidence,
             max_det=self.max_detections,
             device=self.device,
-            half=self.use_half,
+            quantize=16 if self.use_half else None,
             retina_masks=False,
             verbose=False
         )
