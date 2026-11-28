@@ -15,11 +15,17 @@ from perception.tools import register_perception_tools
 CAMERA_URL = "http://192.168.0.85:8080/video"
 
 
-def get_robot_status():
+def get_robot_status(movement=None):
+    motor_status = movement.get_status() if movement is not None else {
+        "connected": False,
+        "movement_owner": None
+    }
+    owner = motor_status.get("movement_owner")
     return {
-        "connected": True,
+        "connected": motor_status.get("connected", False),
         "mode": "hardware",
-        "motion": "managed by motor controller",
+        "motion": "stopped" if owner is None else f"controlled by {owner}",
+        "movement_owner": owner,
         "battery": "not available"
     }
 
@@ -61,6 +67,9 @@ def build_robot():
         movement_tools = MovementTools(registry, drive)
 
         print("Motor controller connected.")
+        registry.tools["get_robot_status"]["handler"] = (
+            lambda: get_robot_status(movement_tools)
+        )
 
         # Create the spatial navigation system.
         navigation = NavigationController(
