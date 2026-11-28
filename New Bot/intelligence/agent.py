@@ -34,7 +34,34 @@ class RobotAgent:
         })
         return response_text
 
+    @staticmethod
+    def _perception_response(result):
+        if not result.get("success"):
+            return "I couldn't inspect the camera: " + str(result.get("error", "unknown error"))
+        payload = result.get("result")
+        if isinstance(payload, str):
+            return payload
+        if isinstance(payload, dict):
+            for key in ("description", "answer", "summary", "text", "message"):
+                value = payload.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        return json.dumps(payload, ensure_ascii=False)
+
     def run(self, user_text):
+        # Clear visual questions bypass the LLM router entirely. This keeps
+        # camera inspection available even when Ollama's router is aborting.
+        perception = self.router.parse_explicit_perception(
+            user_text, set(self.tools.list_tools())
+        )
+        if perception:
+            tool_name, arguments = perception
+            print(f"[Agent] Executing deterministic perception: {tool_name}")
+            result = self.tools.execute(tool_name, arguments)
+            print(f"[Agent] Tool result: {result}")
+            message = self._perception_response(result)
+            return self._record_tool_result(user_text, result, message)
+
         # Parse ordered movement steps deterministically when the user gives
         # an explicit sequence, so the LLM cannot reorder or invent parameters.
         explicit_sequence = self.router.parse_explicit_sequence(user_text)
@@ -94,7 +121,8 @@ class RobotAgent:
                 user_text, result, message
             )
 
-        self.messages.append({"role": "user", "content": user_text})
+        user_message = {"role": "user", "content": user_text}
+        self.messages.append(user_message)
         relevant_tools = self.router.route(user_text, conversation=self.messages)
         tool_schemas = self.tools.get_schemas(relevant_tools)
         required_motion_tools = {
@@ -106,10 +134,22 @@ class RobotAgent:
         tool_call_count = 0
 
         for round_number in range(self.max_tool_rounds + 1):
-            response = self.provider.chat(
-                self.messages,
-                tools=tool_schemas if tool_schemas else None
-            )
+            try:
+                response = self.provider.chat(
+                    self.messages,
+                    tools=tool_schemas if tool_schemas else None
+                )
+            except Exception as error:
+                # Do not leave an unanswered user turn in the model history:
+                # it can trigger repeated failures on the next message.
+                if self.messages and self.messages[-1] is user_message:
+                    self.messages.pop()
+                print(f"[Agent] Ollama request failed; conversation remains available: {error}")
+                return (
+                    "I couldn't process that request because the local AI model "
+                    "encountered an error. The robot's movement controller is "
+                    "independent and has not been changed. Please try again."
+                )
             tool_calls = response.get("tool_calls", [])
 
             if not tool_calls:
