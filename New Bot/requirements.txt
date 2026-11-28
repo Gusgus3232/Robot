@@ -1,0 +1,5 @@
+bleak
+pyserial
+opencv-python
+numpy
+PyYAML
