@@ -27,7 +27,7 @@ The AI can select among these independent capabilities:
 - start_object_tracking — acquire a named target and initialize the existing
   optical-flow tracker
 - get_object_tracking — obtain the latest tracked position and apparent size
-- stop_object_tracking — release a tracking session
+- stop_object_tracking / stop_all_object_tracking — release tracking sessions
 - move_robot — issue a short movement pulse through the shared MotionController
 - stop_robot — stop movement
 - get_motor_status — inspect controller state
@@ -42,7 +42,9 @@ registry.
 RT-DETR + ByteTrack remains the preferred detector for common objects.
 Florence-2 is used when the fast detector cannot identify or reacquire the
 requested target. The existing optical-flow tracker can maintain a target
-between detector calls.
+between detector calls. Tracking results preserve the last known normalized
+position and apparent size when the target temporarily leaves the frame, so the
+AI can use that information when choosing a search direction.
 
 Visual inspection and tracking report normalized image position and
 apparent_size_ratio (the fraction of the image occupied by the target). This
