@@ -16,11 +16,11 @@ class ToolRouter:
             return None
 
         if (
-            re.match(r"^(please\\s+)?(stop|halt|freeze|brake)[.! ]*$", text)
+            re.match(r"^(please\s+)?(stop|halt|freeze|brake)[.! ]*$", text)
             or (
-                re.search(r"\\b(stop|halt|freeze|brake)\\b", text)
+                re.search(r"\b(stop|halt|freeze|brake)\b", text)
                 and re.search(
-                    r"\\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence)\\b",
+                    r"\b(robot|motors?|wheels?|movement|motion|moving|driving|sequence)\b",
                     text
                 )
             )
@@ -66,12 +66,12 @@ class ToolRouter:
     @classmethod
     def parse_explicit_sequence(cls, user_text):
         text = user_text.lower().strip()
-        if not re.search(r"\\b(then|after that|next)\\b|,", text):
+        if not re.search(r"\b(then|after that|next)\b|,", text):
             return None
-        segments = re.split(r",|\\bthen\\b|\\bafter that\\b|\\bnext\\b", text)
+        segments = re.split(r",|\bthen\b|\bafter that\b|\bnext\b", text)
         steps = []
         for segment in segments:
-            segment = re.sub(r"^\\s*(and|then)\\s+", "", segment).strip(" .;")
+            segment = re.sub(r"^\s*(and|then)\s+", "", segment).strip(" .;")
             if not segment or re.fullmatch(r"(and )?(stop|halt|finish)", segment):
                 continue
             parsed = cls.parse_explicit_motion(segment)
