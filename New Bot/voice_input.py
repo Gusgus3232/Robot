@@ -1,6 +1,7 @@
 """Wake-word voice input from the Android IP Webcam audio stream.
 
-Requires ffmpeg on PATH and the Vosk small English model. Audio remains local:
+Requires ffmpeg on PATH and the Vosk Python package. The small English Vosk
+model is downloaded automatically on first launch. Audio remains local:
 the phone streams to this computer and Vosk performs recognition offline.
 """
 import json
