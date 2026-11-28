@@ -194,9 +194,9 @@ class ToolRouter:
             return None
 
         goal_patterns = (
-            r"\\b(?:keep\\s+)?(?:following|follow|track|stay\\s+with)\\b",
-            r"\\b(?:go\\s+(?:over\\s+)?to|drive\\s+to|move\\s+to|"
-            r"navigate\\s+to|head\\s+to|approach|reach)\\b",
+            r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with)\b",
+            r"\b(?:go\s+(?:over\s+)?to|drive\s+to|move\s+to|"
+            r"navigate\s+to|head\s+to|approach|reach)\b",
         )
         if any(re.search(pattern, text) for pattern in goal_patterns):
             return ("start_autonomous_task", {"goal": user_text.strip()})
