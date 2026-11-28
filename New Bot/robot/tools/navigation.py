@@ -232,13 +232,26 @@ class NavigationController:
                 # Stay stopped inside the hysteresis band. Resume only when
                 # the target is visibly farther away than the hold threshold.
                 if area > resume_area:
-                    self._stop_motion(generation=generation)
-                    self._set_status(
-                        state="holding",
-                        message=(
+                    # Maintain alignment while holding distance. If the
+                    # target walks sideways, pivot gently toward it without
+                    # driving closer; if centered, remain fully stopped.
+                    if abs(error) > self.center_tolerance:
+                        self._command_move(0.0, angular, generation)
+                        state = "reorienting"
+                        message = (
+                            f"Keeping {target['label']} centered while "
+                            "holding distance."
+                        )
+                    else:
+                        self._stop_motion(generation=generation)
+                        state = "holding"
+                        message = (
                             f"Holding position near {target['label']}; "
-                            "monitoring for it to move farther away."
-                        ),
+                            "monitoring for it to move."
+                        )
+                    self._set_status(
+                        state=state,
+                        message=message,
                         target_area=round(area, 4)
                     )
                     return True
