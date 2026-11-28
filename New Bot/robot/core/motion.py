@@ -141,7 +141,8 @@ class MotionController:
             print(f"[MOTOR] Timed movement stop failed: {error}")
             async with self._lock:
                 if generation == self._generation:
-                    self._clear_motion()
+                    # Keep ownership latched when STOP could not be delivered.
+                    # This prevents navigation from assuming the motors are idle.
                     self._expiry_task = None
 
     def _clear_motion(self):
@@ -232,5 +233,7 @@ class MotionController:
             }
 
     async def shutdown(self):
-        await self.stop()
-        await self.drive.disconnect()
+        try:
+            await self.stop()
+        finally:
+            await self.drive.disconnect()
