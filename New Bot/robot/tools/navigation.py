@@ -592,6 +592,12 @@ class NavigationController:
                             min(current_width_px, int(round(corrected_cx + corrected_width / 2.0))),
                             min(current_height_px, int(round(corrected_cy + corrected_height / 2.0)))
                         ]
+                        if full_box[2] <= full_box[0] or full_box[3] <= full_box[1]:
+                            semantic_expansion = 8.0
+                            semantic_check = None
+                            next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
+                            continue
+
                         correction = {
                             **detection,
                             "box": full_box,
