@@ -10,12 +10,46 @@ from ultralytics import YOLOE
 
 
 class FastPerception:
-    """Continuous YOLOE prompt-free instance segmentation + ByteTrack."""
+    """Continuous text-prompted YOLOE instance segmentation + ByteTrack."""
 
-    MODEL_NAME = "yoloe-26s-seg-pf.pt"
+    MODEL_NAME = "yoloe-26s-seg.pt"
+    PROMPT_PROFILE_NAME = "robot_everyday_objects.npz"
+
+    # Canonical labels deliberately avoid near-duplicate synonyms. YOLOE's
+    # text-prompted checkpoint returns these exact names, rather than choosing
+    # an unrelated label from its 4,585-tag prompt-free vocabulary.
+    CLASS_NAMES = [
+        "person", "dog", "cat", "bird", "horse", "cow", "sheep", "goat",
+        "pig", "rabbit", "squirrel", "deer", "bear", "car", "truck", "bus",
+        "motorcycle", "bicycle", "scooter", "train", "airplane", "boat",
+        "traffic light", "stop sign", "fire hydrant", "street sign",
+        "chair", "armchair", "office chair", "sofa", "couch", "loveseat",
+        "stool", "bench", "table", "dining table", "desk", "coffee table",
+        "nightstand", "bookshelf", "cabinet", "dresser", "wardrobe", "shelf",
+        "door", "window", "stairs", "staircase", "ladder", "ramp", "railing",
+        "wall", "floor", "ceiling", "roof", "fence", "gate",
+        "piano", "organ", "musical keyboard", "guitar", "drum", "violin",
+        "cello", "trumpet", "saxophone", "flute", "microphone", "speaker",
+        "headphones", "television", "computer monitor", "computer", "laptop",
+        "computer keyboard", "mouse", "mobile phone", "tablet", "camera",
+        "remote control",
+        "refrigerator", "oven", "microwave", "stove", "dishwasher",
+        "washing machine", "clothes dryer", "toaster", "coffee maker",
+        "electric kettle", "sink", "bathtub", "toilet", "shower",
+        "lamp", "ceiling fan", "fan", "air conditioner", "heater",
+        "bed", "mattress", "pillow", "blanket", "rug", "carpet", "curtain",
+        "mirror", "picture frame", "plant", "potted plant", "vase", "clock",
+        "backpack", "handbag", "suitcase", "box", "cardboard box", "bottle",
+        "cup", "mug", "drinking glass", "bowl", "plate", "fork", "knife",
+        "spoon", "frying pan", "cooking pot",
+        "book", "notebook", "paper", "pen", "pencil", "scissors", "stapler",
+        "hammer", "screwdriver", "wrench", "power drill", "toolbox",
+        "shoe", "hat", "jacket", "shirt", "pants", "glasses",
+        "ball", "toy", "teddy bear", "fire extinguisher"
+    ]
 
     def __init__(self, model_path=None):
-        print("Initializing YOLOE perception...")
+        print("Initializing text-prompted YOLOE perception...")
 
         if model_path is None:
             local_app_data = Path(
@@ -30,8 +64,10 @@ class FastPerception:
         else:
             model_path = Path(model_path).expanduser().resolve()
             model_path.parent.mkdir(parents=True, exist_ok=True)
+            model_dir = model_path.parent
 
         self.model_path = model_path
+        self.prompt_profile_path = model_dir / self.PROMPT_PROFILE_NAME
         self.device = 0 if torch.cuda.is_available() else "cpu"
         self.device_name = "CPU"
         self.hip_version = getattr(torch.version, "hip", None)
@@ -55,6 +91,7 @@ class FastPerception:
 
         print(f"Loading {self.MODEL_NAME}...")
         self.model = YOLOE(str(self.model_path))
+        self._configure_prompts()
 
         self.tracker = sv.ByteTrack(
             frame_rate=30,
@@ -77,10 +114,39 @@ class FastPerception:
         )
 
         print(
-            f"YOLOE ready: imgsz={self.image_size}, "
-            f"conf={self.confidence:.2f}, half={self.use_half}"
+            f"YOLOE ready: {len(self.CLASS_NAMES)} prompted classes, "
+            f"imgsz={self.image_size}, conf={self.confidence:.2f}, "
+            f"half={self.use_half}"
         )
         print("ByteTrack ready.")
+
+    def _configure_prompts(self):
+        """Load cached text embeddings, generating them once on first run."""
+        if self.prompt_profile_path.is_file():
+            try:
+                self.model.load_prompt_embeddings(str(self.prompt_profile_path))
+                print(
+                    f"Loaded cached YOLOE text prompts: "
+                    f"{self.prompt_profile_path}"
+                )
+                return
+            except Exception as error:
+                print(
+                    f"[YOLOE] Cached prompt profile could not be loaded "
+                    f"({error}); rebuilding it."
+                )
+
+        print(
+            "[YOLOE] Encoding everyday-object vocabulary. The first run may "
+            "download the MobileCLIP2 text encoder."
+        )
+        self.model.set_classes(self.CLASS_NAMES)
+        try:
+            self.model.save_prompt_embeddings(str(self.prompt_profile_path))
+            print(f"[YOLOE] Saved reusable text prompts: {self.prompt_profile_path}")
+        except Exception as error:
+            # Detection remains usable even if the cache cannot be written.
+            print(f"[YOLOE] Could not cache prompt embeddings: {error}")
 
     @staticmethod
     def _crop_instance_mask(mask, box, frame_shape):
@@ -183,7 +249,7 @@ class FastPerception:
             "inference_time": elapsed,
             "inference_fps": 1.0 / max(elapsed, 0.000001),
             "timestamp": time.monotonic(),
-            "model": "YOLOE-26s prompt-free segmentation",
+            "model": "YOLOE-26s text-prompted segmentation",
             "device": self.device_name,
             "backend": self.backend
         }
