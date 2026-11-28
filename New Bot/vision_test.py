@@ -77,7 +77,7 @@ def main():
 
     print("\nAutonomous hybrid perception active.")
     print("--------------------------------")
-    print("RT-DETR: Continuous")
+    print("YOLOE: Continuous")
     print("Florence-2: Automatic discovery")
     print(f"Discovery interval: {DISCOVERY_INTERVAL} seconds")
     print("Q = Quit")
@@ -104,18 +104,18 @@ def main():
             if tracked_objects:
                 world.update_tracked(tracked_objects)
 
-            # Collect completed RT-DETR inference.
+            # Collect completed YOLOE inference.
             if fast_future is not None and fast_future.done():
                 try:
                     result = fast_future.result()
                     world.update_fast(result["objects"])
 
                 except Exception as error:
-                    print("RT-DETR error:", error)
+                    print("YOLOE error:", error)
 
                 fast_future = None
 
-            # Start RT-DETR whenever its worker is free.
+            # Start YOLOE whenever its worker is free.
             if fast_future is None:
                 fast_future = fast_executor.submit(
                     analyze_fast,
@@ -141,7 +141,7 @@ def main():
                         )
 
                         # Avoid a second tracker for an object already
-                        # actively handled by RT-DETR.
+                        # actively handled by YOLOE.
                         existing = next(
                             (
                                 obj for obj in world.memory_snapshot()
@@ -153,7 +153,7 @@ def main():
                         if existing is None:
                             continue
 
-                        if "rtdetr" in existing["sources"]:
+                        if "yoloe" in existing["sources"]:
                             continue
 
                         added = tracker.add_object(
