@@ -6,8 +6,6 @@ from perception.spatial import box_iou
 
 
 OBSERVATION_DELAY = 0.08
-NAVIGATION_PULSE_SECONDS = 0.35
-NAVIGATION_COMMAND_INTERVAL = 0.25
 TARGET_LOST_GRACE = 1.0
 FLORENCE_RETRY_INTERVAL = 5.0
 MAX_FAST_DETECTION_AGE = 2.5
@@ -65,23 +63,17 @@ class NavigationController:
             if self._cancel.is_set() or generation != self._generation:
                 return False
 
-            now = time.monotonic()
-            # Navigation observes faster than it needs to send motor commands.
-            # Refresh an unchanged timed pulse at a controlled cadence instead
-            # of flooding the shared controller/BLE link on every camera frame.
-            if (
-                command == self._last_command
-                and now - self._last_command_time < NAVIGATION_COMMAND_INTERVAL
-            ):
+            # Manual movement uses continuous controller commands. Navigation
+            # does the same: send only when the steering command changes, then
+            # explicitly stop through the shared controller when needed. This
+            # avoids repeated BLE writes and timed-stop cancellation races.
+            if command == self._last_command:
                 return True
 
             try:
-                # Keep the exact same MovementTools -> MotionController path
-                # used by manual movement and deterministic sequences.
                 self.movement.move(
                     linear=command[0],
-                    angular=command[1],
-                    duration=NAVIGATION_PULSE_SECONDS
+                    angular=command[1]
                 )
             except Exception as error:
                 print(
@@ -95,9 +87,8 @@ class NavigationController:
             self._last_command = command
             self._last_command_time = time.monotonic()
             print(
-                f"[NAV] Movement pulse: "
-                f"linear={command[0]:.2f}, angular={command[1]:.2f}, "
-                f"duration={NAVIGATION_PULSE_SECONDS:.2f}s"
+                f"[NAV] Continuous movement: "
+                f"linear={command[0]:.2f}, angular={command[1]:.2f}"
             )
             return True
 
