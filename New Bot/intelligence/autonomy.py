@@ -154,6 +154,12 @@ class AutonomousTaskRunner:
                 "message": "Autonomous task cancelled by user.",
             })
 
+        # Cancel any independently running visual-navigation worker before
+        # taking the shared motor controller. Its own generation guard prevents
+        # stale navigation commands from being issued after this point.
+        if "stop_navigation" in self.registry.list_tools():
+            self.registry.execute("stop_navigation", {})
+
         # Advance the generation before taking the motion lock. Any worker
         # waiting to dispatch a command will then fail its generation check.
         with self._motion_lock:
@@ -168,6 +174,8 @@ class AutonomousTaskRunner:
         }
 
     def _stop_if_current(self, generation):
+        if "stop_navigation" in self.registry.list_tools():
+            self.registry.execute("stop_navigation", {})
         with self._motion_lock:
             if self._cancel.is_set() or generation != self._generation:
                 return False
@@ -207,6 +215,10 @@ class AutonomousTaskRunner:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
 
         if name in ("move_robot", "stop_robot"):
+            # A direct AI-selected motor command takes ownership from the
+            # background target-navigation capability first.
+            if "stop_navigation" in self.registry.list_tools():
+                self.registry.execute("stop_navigation", {})
             with self._motion_lock:
                 if self._cancel.is_set() or generation != self._generation:
                     return {
@@ -320,7 +332,15 @@ class AutonomousTaskRunner:
             "row unless you have just moved or the previous result indicated a transition. "
             "Release optical-flow tracking sessions with stop_object_tracking or "
             "stop_all_object_tracking when no longer needed. "
-            "10. Continue selecting tools until the goal is achieved, the user cancels, or "
+            "10. You have a general-purpose drive_toward_target tool available. Use it "
+            "when its closed-loop visual steering is the best way to reach a named "
+            "target; choose stop_area_ratio based on the requested relative closeness. "
+            "It is not a mandatory behavior or a fixed follow/approach mode: you may "
+            "instead combine tracking, visual inspection, and move_robot commands "
+            "whenever that better fits the task. Check get_navigation_status when "
+            "monitoring an active navigation run. If you need to issue a different "
+            "motor strategy, call stop_navigation first. "
+            "11. Continue selecting tools until the goal is achieved, the user cancels, or "
             "safe progress is not possible. When genuinely complete, respond with "
             "'TASK_COMPLETE: ' followed by a concise result. If you must abandon safely, "
             "respond with 'TASK_ABORT: ' and explain why. Do not end with an ordinary "
