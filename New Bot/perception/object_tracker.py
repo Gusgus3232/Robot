@@ -236,16 +236,13 @@ class FlowObjectTracker:
         valid = status.reshape(-1) == 1
         old_valid = points.reshape(-1, 2)[valid]
         new_valid = next_points.reshape(-1, 2)[valid]
-        obj["previous_gray"] = gray
 
         if len(new_valid) < self.min_features:
-            features = self._get_features(gray, obj["box"])
-            if features is not None and len(features) >= self.min_features:
-                obj["points"] = features
-                obj["lost_frames"] = 0
-            else:
-                obj["lost_frames"] += 1
-            return None
+            obj["points"] = None
+            obj["source"] = "optical_flow_dense"
+            return self._update_dense(obj, gray)
+
+        obj["previous_gray"] = gray
 
         # Estimate a partial affine transform so the box follows translation
         # AND apparent scale changes as the robot approaches the target.
