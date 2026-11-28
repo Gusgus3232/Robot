@@ -16,6 +16,8 @@ TARGET_LOST_GRACE = 1.0
 
 
 class NavigationController:
+    """Visual navigation client; it never talks to the BLE drive directly."""
+
     def __init__(
         self,
         perception,
@@ -45,7 +47,7 @@ class NavigationController:
 
     def _get_frame_dimensions(self):
         observation = self.perception.get_observation()
-        if observation is None or observation["image"] is None:
+        if observation is None or observation.get("image") is None:
             return None, None
         height, width = observation["image"].shape[:2]
         return width, height
@@ -64,10 +66,9 @@ class NavigationController:
                 owner="navigation"
             )
             if not result.get("accepted", result.get("success", False)):
-                # A higher-priority manual command took control. End this
-                # behavior rather than repeatedly fighting for the motors.
+                self._status = "manual_override"
                 self._cancel.set()
-                print("[NAV] Manual control took ownership; navigation yielding.")
+                print("[NAV] Manual control owns the motors; navigation yielding.")
                 return False
 
             self._last_command = command
@@ -134,6 +135,13 @@ class NavigationController:
         if self._active.is_set():
             return {"success": False, "message": "Navigation is already active."}
 
+        motor_status = self.movement.get_status()
+        if motor_status.get("movement_owner") == "manual":
+            return {
+                "success": False,
+                "status": "Manual movement currently owns the motors. Stop it before starting navigation."
+            }
+
         observation = self.perception.get_observation()
         if observation is None:
             return {"success": False, "status": "Camera has no current frame."}
@@ -146,6 +154,7 @@ class NavigationController:
         self._worker = threading.Thread(
             target=self._navigation_worker,
             args=(target, max_steps),
+            name="robot-navigation",
             daemon=True
         )
         self._worker.start()
@@ -161,13 +170,14 @@ class NavigationController:
         finally:
             self._stop_motion()
             self._active.clear()
-            if self._status not in ("error", "target_close", "stopped"):
+            if self._status not in ("error", "target_close", "stopped", "manual_override"):
                 self._status = "stopped" if self._cancel.is_set() else "ended"
             print(f"[NAV] Navigation ended: {self._status}.")
 
     def _navigation_loop(self, target, max_steps):
         width, height = self._get_frame_dimensions()
         if not width or not height:
+            self._status = "camera_unavailable"
             print("[NAV] Camera unavailable.")
             return
 
@@ -224,10 +234,14 @@ class NavigationController:
             target_object = max(targets, key=lambda obj: obj["area_ratio"])
             area = target_object["area_ratio"]
             center_x = target_object["center"][0]
-            print(f"[NAV] Target area: {area:.3f}, horizontal position: {center_x:.2f}")
+            print(
+                f"[NAV] Target area: {area:.3f}, "
+                f"horizontal position: {center_x:.2f}"
+            )
 
             if area >= self.close_area:
-                print("[NAV] Target close. Holding position.")
+                self._status = "target_close"
+                print("[NAV] Target close. Holding position and continuing to track.")
                 self._stop_motion()
                 time.sleep(OBSERVATION_DELAY)
                 continue
@@ -240,18 +254,21 @@ class NavigationController:
             if path_obstacles:
                 avoidance_count += 1
                 if avoidance_count > 4:
+                    self._status = "path_blocked"
                     print("[NAV] Path blocked. Holding position.")
                     self._stop_motion()
                     avoidance_count = 0
                     time.sleep(0.5)
                     continue
                 obstacle = max(path_obstacles, key=lambda obj: obj["area_ratio"])
+                self._status = "avoiding_obstacle"
                 self._avoid_obstacle(obstacle, target_object)
                 time.sleep(OBSERVATION_DELAY)
                 continue
 
             avoidance_count = 0
             if self._turn_toward_target(target_object):
+                self._status = "aligning"
                 time.sleep(OBSERVATION_DELAY)
                 continue
 
