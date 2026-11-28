@@ -4,7 +4,6 @@ from robot.hardware.drive import DriveInterface
 
 
 MOTION_PRIORITY = {
-    "navigation": 10,
     "manual": 20,
 }
 
