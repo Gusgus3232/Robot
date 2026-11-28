@@ -1,21 +1,23 @@
 import threading
 import time
 
-from perception.spatial import SpatialWorldModel, box_iou
+from perception.spatial import box_iou
 
 
-OBSTACLE_QUERY = (
-    "chair, table, couch, sofa, person, box, cabinet, "
-    "furniture, obstacle, wall, door"
-)
+OBSTACLE_LABELS = {
+    "person", "chair", "table", "couch", "sofa", "bed", "bench",
+    "bicycle", "car", "motorcycle", "bus", "truck", "potted plant",
+    "dog", "cat", "backpack", "suitcase", "box", "cabinet", "door"
+}
 
-OBSERVATION_DELAY = 0.15
+OBSERVATION_DELAY = 0.08
 NAVIGATION_PULSE_SECONDS = 0.35
 TARGET_LOST_GRACE = 1.0
+FLORENCE_RETRY_INTERVAL = 5.0
 
 
 class NavigationController:
-    """Visual target approach and follow behaviors, isolated from motor control."""
+    """Visual approach/follow using hybrid perception and the shared motion API."""
 
     def __init__(
         self,
@@ -28,7 +30,6 @@ class NavigationController:
     ):
         self.perception = perception
         self.movement = movement
-        self.world = SpatialWorldModel()
         self.close_area = float(close_area)
         self.follow_area = float(follow_area)
         self.center_tolerance = float(center_tolerance)
@@ -39,13 +40,15 @@ class NavigationController:
         self._motion_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._worker = None
+        self._generation = 0
         self._last_command = None
         self._status = {
             "active": False,
             "behavior": "idle",
             "target": None,
             "state": "idle",
-            "message": "No visual navigation task is active."
+            "message": "No visual navigation task is active.",
+            "perception_source": None
         }
 
     def _set_status(self, **values):
@@ -56,25 +59,16 @@ class NavigationController:
         with self._state_lock:
             return dict(self._status)
 
-    def _inspect(self, query):
-        result = self.perception.inspect_visual_input(query)
-        return result.get("detections", [])
-
-    def _get_frame_dimensions(self):
-        observation = self.perception.get_observation()
-        if observation is None or observation.get("image") is None:
-            return None, None
-        height, width = observation["image"].shape[:2]
-        return width, height
-
-    def _command_move(self, linear, angular):
+    def _command_move(self, linear, angular, generation):
         command = (float(linear), float(angular))
         with self._motion_lock:
-            if self._cancel.is_set():
+            if self._cancel.is_set() or generation != self._generation:
                 return False
-            # Bound each movement burst because visual inference can take
-            # seconds. The motor controller stops the pulse while the next
-            # camera observation is processed.
+
+            # This deliberately uses the exact same MovementTools -> shared
+            # MotionController path as manual movement and sequences.
+            # A short timed command expires automatically while perception
+            # processes the next frame; no direct BLE/drive access is used.
             self.movement.move(
                 linear=command[0],
                 angular=command[1],
@@ -82,55 +76,129 @@ class NavigationController:
             )
             self._last_command = command
             print(
-                f"[NAV] Movement command: "
-                f"linear={command[0]:.2f}, angular={command[1]:.2f}"
+                f"[NAV] Movement pulse: "
+                f"linear={command[0]:.2f}, angular={command[1]:.2f}, "
+                f"duration={NAVIGATION_PULSE_SECONDS:.2f}s"
             )
             return True
 
-    def _stop_motion(self, force=False):
+    def _stop_motion(self, force=False, generation=None):
         with self._motion_lock:
+            if generation is not None and generation != self._generation:
+                return False
             if self._last_command is None and not force:
-                return
+                return True
             self.movement.stop()
             self._last_command = None
-            print("[NAV] Motors stopped.")
+            print("[NAV] Motors stopped through shared motion controller.")
+            return True
 
     @staticmethod
-    def _obstacle_in_path(obstacle):
-        x1, y1, x2, y2 = obstacle["box"]
-        center_x = (x1 + x2) / 2
-        center_y = (y1 + y2) / 2
+    def _area_ratio(box, width, height):
+        x1, y1, x2, y2 = box
         return (
-            0.25 <= center_x <= 0.75
-            and y2 >= 0.55
-            and obstacle["area_ratio"] >= 0.015
-            and center_y >= 0.55
-        )
+            max(0, x2 - x1) * max(0, y2 - y1)
+        ) / float(max(1, width * height))
 
     @staticmethod
-    def _select_target(targets, previous_box):
+    def _normalize_detection(detection, width, height):
+        x1, y1, x2, y2 = detection["box"]
+        center_x = (x1 + x2) / 2.0
+        return {
+            **detection,
+            "center": [center_x / width, ((y1 + y2) / 2.0) / height],
+            "area_ratio": NavigationController._area_ratio(
+                detection["box"], width, height
+            )
+        }
+
+    @staticmethod
+    def _select_target(targets, previous_box=None):
         if not targets:
             return None
         if previous_box is None:
-            return max(targets, key=lambda obj: obj["area_ratio"])
-        # Prefer the same physical instance across frames, rather than
-        # jumping to a larger object of the same requested category.
+            return max(
+                targets,
+                key=lambda obj: (
+                    obj.get("confidence", 0.0),
+                    obj.get("area_ratio", 0.0)
+                )
+            )
         return max(
             targets,
             key=lambda obj: (
                 box_iou(previous_box, obj["box"]),
-                obj["confidence"],
-                obj["area_ratio"]
+                obj.get("confidence", 0.0),
+                obj.get("area_ratio", 0.0)
             )
         )
 
-    def _turn_toward_target(self, target, turn_speed):
+    @staticmethod
+    def _obstacle_in_path(obstacle, width, height):
+        x1, y1, x2, y2 = obstacle["box"]
+        center_x = ((x1 + x2) / 2.0) / width
+        center_y = ((y1 + y2) / 2.0) / height
+        area = NavigationController._area_ratio(
+            obstacle["box"], width, height
+        )
+        return (
+            0.25 <= center_x <= 0.75
+            and y2 / float(height) >= 0.55
+            and center_y >= 0.55
+            and area >= 0.015
+        )
+
+    def _find_target(self, target, width, height, allow_florence):
+        detections = self.perception.find_target(
+            target,
+            allow_florence=allow_florence
+        )
+        normalized = [
+            self._normalize_detection(detection, width, height)
+            for detection in detections
+        ]
+        return self._select_target(normalized)
+
+    def _get_obstacle(self, target_object, width, height):
+        for obj in self.perception.get_fast_objects():
+            label = str(obj.get("label", "")).lower()
+            if label not in OBSTACLE_LABELS:
+                continue
+            if obj.get("id") == target_object.get("id"):
+                continue
+            if box_iou(obj.get("box", []), target_object["box"]) > 0.30:
+                continue
+            if self._obstacle_in_path(obj, width, height):
+                return obj
+        return None
+
+    def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
-        if abs(error) <= self.center_tolerance:
+        turn_speed = 0.30 if behavior == "follow" else 0.35
+        linear_speed = 0.30 if behavior == "follow" else 0.40
+
+        if abs(error) > self.center_tolerance:
+            angular = -turn_speed if error > 0 else turn_speed
+            return self._command_move(0.0, angular, generation)
+
+        desired_area = (
+            self.follow_area if behavior == "follow" else self.close_area
+        )
+
+        if behavior == "approach" and target["area_ratio"] >= desired_area:
+            self._stop_motion(generation=generation)
+            self._set_status(
+                state="arrived",
+                message=f"Reached a visually close approach to {target['label']}."
+            )
+            print("[NAV] Approach threshold reached.")
             return False
-        angular = -turn_speed if error > 0 else turn_speed
-        self._command_move(linear=0.0, angular=angular)
-        return True
+
+        if behavior == "follow" and target["area_ratio"] >= desired_area:
+            self._stop_motion(generation=generation)
+            return True
+
+        return self._command_move(linear_speed, 0.0, generation)
 
     def navigate(self, target, behavior="approach", max_steps=None):
         target = str(target).strip()
@@ -145,18 +213,32 @@ class NavigationController:
                 "message": "A visual navigation task is already active. Stop it before starting another."
             }
 
+        self._generation += 1
+        generation = self._generation
         self._cancel.clear()
         self._active.set()
+
+        # Replacing a previous manual command or sequence is done through
+        # the same MotionController used by every other movement operation.
+        try:
+            with self._motion_lock:
+                self.movement.stop()
+                self._last_command = None
+        except Exception as error:
+            self._active.clear()
+            return {"success": False, "message": f"Could not take motion control: {error}"}
+
         self._set_status(
             active=True,
             behavior=behavior,
             target=target,
             state="starting",
-            message=f"{behavior.title()}ing {target}."
+            message=f"Starting {behavior} for {target}.",
+            perception_source=None
         )
         self._worker = threading.Thread(
             target=self._navigation_worker,
-            args=(target, behavior, max_steps),
+            args=(target, behavior, max_steps, generation),
             name="robot-visual-navigation",
             daemon=True
         )
@@ -168,148 +250,197 @@ class NavigationController:
             "target": target
         }
 
-    def _navigation_worker(self, target, behavior, max_steps):
+    def _navigation_worker(self, target, behavior, max_steps, generation):
         try:
-            self._navigation_loop(target, behavior, max_steps)
+            self._navigation_loop(target, behavior, max_steps, generation)
         except Exception as error:
             print(f"[NAV] Navigation error: {error}")
-            self._set_status(state="error", message=str(error))
+            if generation == self._generation:
+                self._set_status(state="error", message=str(error))
         finally:
-            self._stop_motion(force=True)
-            self._active.clear()
-            status = self.get_status()
-            final_state = status.get("state")
-            if final_state not in ("arrived", "stopped", "target_lost", "blocked", "error"):
-                final_state = "completed"
-            self._set_status(active=False, state=final_state)
-            print(f"[NAV] {behavior.title()} task ended: {final_state}.")
+            # An obsolete worker must never stop a newer manual command or
+            # sequence after the user has cancelled/replaced visual navigation.
+            self._stop_motion(force=True, generation=generation)
+            if generation == self._generation:
+                self._active.clear()
+                status = self.get_status()
+                final_state = status.get("state")
+                if final_state not in (
+                    "arrived", "stopped", "target_lost", "blocked", "error",
+                    "limit_reached"
+                ):
+                    final_state = "completed"
+                self._set_status(active=False, state=final_state)
+                print(f"[NAV] {behavior.title()} task ended: {final_state}.")
 
-    def _navigation_loop(self, target, behavior, max_steps):
-        width, height = self._get_frame_dimensions()
-        if not width or not height:
+    def _navigation_loop(self, target, behavior, max_steps, generation):
+        self._set_status(state="loading_perception", message="Waiting for fast object detector.")
+        ready = self.perception._fast_ready.wait(timeout=120.0)
+        if not ready or not self.perception.get_status().get("fast_model_ready"):
+            error = self.perception.get_status().get("fast_model_error")
+            self._set_status(
+                state="error",
+                message=f"Fast object detector is unavailable; refusing to move. {error or ''}".strip()
+            )
+            return
+
+        observation = self.perception.get_observation()
+        if observation is None:
             self._set_status(state="error", message="Camera frame unavailable.")
             return
 
+        height, width = observation["image"].shape[:2]
         step_limit = max_steps if max_steps is not None else self.max_steps
         if step_limit is not None:
             step_limit = max(1, min(int(step_limit), 10000))
 
-        previous_box = None
-        step = 0
-        target_lost_since = None
-        linear_speed = 0.30 if behavior == "follow" else 0.40
-        turn_speed = 0.30 if behavior == "follow" else 0.35
-        desired_area = self.follow_area if behavior == "follow" else self.close_area
-
         print(f"[NAV] {behavior.title()} target: {target}")
-        self._stop_motion(force=True)
-        self._set_status(state="tracking", message=f"Searching for {target}.")
+        self._set_status(
+            state="searching",
+            message=f"Searching for {target} with RT-DETR first."
+        )
 
-        while not self._cancel.is_set():
+        target_object = self._find_target(
+            target, width, height, allow_florence=True
+        )
+        if self._cancel.is_set() or generation != self._generation:
+            return
+        if target_object is None:
+            self._set_status(
+                state="target_not_found",
+                message=f"Could not find {target} with RT-DETR or Florence-2."
+            )
+            return
+
+        target_id = target_object.get("id")
+        tracking = self.perception.start_tracking(target_object)
+        previous_box = list(target_object["box"])
+        last_seen = time.monotonic()
+        last_florence_attempt = last_seen
+        step = 0
+
+        self._set_status(
+            state="tracking",
+            message=f"Tracking {target_object.get('label', target)}.",
+            perception_source=target_object.get("source"),
+            target_id=target_id
+        )
+        print(
+            f"[NAV] Acquired '{target_object.get('label', target)}' "
+            f"using {target_object.get('source', 'unknown')}."
+        )
+        if not tracking:
+            print("[NAV] Optical-flow initialization failed; using fast detector reacquisition.")
+
+        while not self._cancel.is_set() and generation == self._generation:
             if step_limit is not None and step >= step_limit:
-                self._stop_motion()
-                self._set_status(state="limit_reached", message="Navigation step limit reached.")
+                self._stop_motion(generation=generation)
+                self._set_status(
+                    state="limit_reached",
+                    message="Navigation step limit reached."
+                )
                 return
             step += 1
 
-            target_detections = self._inspect(target)
-            if self._cancel.is_set():
-                break
+            tracked = (
+                self.perception.get_tracked_target(target_id)
+                if tracking else None
+            )
 
-            if not target_detections:
-                # Stop immediately on a missed detection; never keep driving
-                # using a stale steering command while waiting for reacquisition.
-                self._stop_motion()
-                if target_lost_since is None:
-                    target_lost_since = time.monotonic()
-                    self._set_status(state="target_lost", message=f"Target {target} is not currently visible.")
-                    print("[NAV] Target not detected; holding position.")
-                if time.monotonic() - target_lost_since >= TARGET_LOST_GRACE:
+            if tracked is None:
+                self._stop_motion(generation=generation)
+                now = time.monotonic()
+                if now - last_seen >= TARGET_LOST_GRACE:
                     self._set_status(
                         state="target_lost",
-                        message=f"Lost {target}. Motors remain stopped."
+                        message=f"Lost visual lock on {target}; motors are stopped."
                     )
-                    if behavior == "approach":
-                        return
+
+                # Reacquire from fast RT-DETR first. Florence is only retried
+                # occasionally if the fast detector cannot find the target.
+                allow_florence = (
+                    now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
+                )
+                candidate = self._find_target(
+                    target,
+                    width,
+                    height,
+                    allow_florence=allow_florence
+                )
+                if allow_florence:
+                    last_florence_attempt = now
+
+                if candidate is not None:
+                    if target_id is not None:
+                        self.perception.stop_tracking(target_id)
+                    target_object = candidate
+                    target_id = candidate.get("id")
+                    tracking = self.perception.start_tracking(candidate)
+                    previous_box = list(candidate["box"])
+                    last_seen = now
+                    self._set_status(
+                        state="tracking",
+                        message=f"Reacquired {candidate.get('label', target)}.",
+                        perception_source=candidate.get("source"),
+                        target_id=target_id
+                    )
+                    print(f"[NAV] Reacquired target via {candidate.get('source')}.")
+                    time.sleep(OBSERVATION_DELAY)
+                    continue
+
+                if behavior == "approach" and now - last_seen >= TARGET_LOST_GRACE:
+                    self._set_status(
+                        state="target_lost",
+                        message=f"Could not reacquire {target}; approach stopped."
+                    )
+                    return
+
                 time.sleep(OBSERVATION_DELAY)
                 continue
 
-            target_lost_since = None
-            obstacle_detections = self._inspect(OBSTACLE_QUERY)
-            if self._cancel.is_set():
-                break
-
-            visible_objects = self.world.update(
-                target_detections, obstacle_detections, width, height
-            )
-            targets = [obj for obj in visible_objects if obj["role"] == "target"]
-            obstacles = [obj for obj in visible_objects if obj["role"] == "obstacle"]
-            target_object = self._select_target(targets, previous_box)
-
-            if target_object is None:
-                self._stop_motion()
-                self._set_status(state="target_lost", message=f"Could not reacquire {target}.")
-                time.sleep(OBSERVATION_DELAY)
-                continue
-
+            last_seen = time.monotonic()
+            target_object = self._normalize_detection(tracked, width, height)
             previous_box = list(target_object["box"])
-            area = target_object["area_ratio"]
-            center_x = target_object["center"][0]
+
             self._set_status(
                 state="tracking",
-                message=f"Tracking {target}.",
-                target_area=round(area, 4),
-                target_horizontal=round(center_x, 3)
+                message=f"Tracking {target_object.get('label', target)} with optical flow.",
+                perception_source="optical_flow",
+                target_area=round(target_object["area_ratio"], 4),
+                target_horizontal=round(target_object["center"][0], 3)
             )
-            print(f"[NAV] {target}: area={area:.3f}, x={center_x:.2f}")
 
-            # A visible obstacle in the robot's forward image corridor is a
-            # hard stop. Monocular detections are not reliable enough to
-            # justify speculative obstacle-avoidance turns.
-            path_obstacles = [
-                obstacle for obstacle in obstacles
-                if not box_iou(obstacle["box"], target_object["box"]) > 0.30
-                and self._obstacle_in_path(obstacle)
-            ]
-            if path_obstacles:
-                self._stop_motion()
+            obstacle = self._get_obstacle(target_object, width, height)
+            if obstacle is not None:
+                self._stop_motion(generation=generation)
                 self._set_status(
                     state="blocked",
-                    message="An obstacle is visible in the forward path. Motors remain stopped."
+                    message=f"Fast detector sees {obstacle.get('label')} in the forward path. Motors remain stopped."
                 )
-                print("[NAV] Forward path blocked; holding position.")
-                time.sleep(0.5)
+                time.sleep(0.25)
                 continue
 
-            if self._turn_toward_target(target_object, turn_speed):
-                time.sleep(OBSERVATION_DELAY)
-                continue
-
-            if behavior == "approach" and area >= desired_area:
-                self._stop_motion()
-                self._set_status(
-                    state="arrived",
-                    message=f"Reached a visually close approach to {target}."
-                )
-                print("[NAV] Target reached; stopping.")
-                return
-
-            # Follow maintains a small visual buffer. Approach keeps moving
-            # until the target reaches the configured close-area threshold.
-            if behavior == "follow" and area >= desired_area:
-                self._stop_motion()
-            else:
-                self._command_move(linear=linear_speed, angular=0.0)
+            if not self._steer_or_advance(target_object, behavior, generation):
+                if behavior == "approach":
+                    return
 
             time.sleep(OBSERVATION_DELAY)
 
-        self._stop_motion()
-        if self.get_status().get("state") not in ("stopped", "error"):
+        self._stop_motion(generation=generation)
+        if generation == self._generation:
             self._set_status(state="stopped", message="Visual navigation stopped.")
 
     def stop(self):
         print("[NAV] Stop requested.")
+        self._generation += 1
         self._cancel.set()
-        self._stop_motion(force=True)
-        self._set_status(state="stopped", message="Visual navigation stop requested.")
-        return {"success": True, "message": "Visual navigation stop requested."}
+        generation = self._generation
+        self._stop_motion(force=True, generation=generation)
+        self._set_status(
+            state="stopped",
+            message="Visual navigation stop requested."
+        )
+        return {
+            "success": True,
+            "message": "Visual navigation stop requested; the previous worker cannot issue further movement."
+        }
