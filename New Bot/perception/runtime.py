@@ -151,6 +151,10 @@ class PerceptionRuntime:
                 "timestamp": self._frame_timestamp
             }
 
+    def wait_for_fast_model(self, timeout=120.0):
+        ready = self._fast_ready.wait(timeout=max(0.0, float(timeout)))
+        return ready and self._fast_error is None
+
     def get_fast_objects(self):
         return self._hybrid.get_objects()
 
