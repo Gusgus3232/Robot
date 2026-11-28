@@ -313,10 +313,20 @@ class PerceptionRuntime:
                 tracked_items = []
 
                 if object_ids:
-                    updated = self._flow_tracker.update(
-                        observation["image"],
-                        object_ids=object_ids
-                    )
+                    try:
+                        updated = self._flow_tracker.update(
+                            observation["image"],
+                            object_ids=object_ids
+                        )
+                    except Exception as error:
+                        # A single OpenCV failure must not permanently kill
+                        # the background tracking worker.
+                        print(
+                            "[Perception] Optical-flow update failed: "
+                            f"{type(error).__name__}: {error}"
+                        )
+                        updated = []
+
                     updated_by_id = {
                         item["id"]: item for item in updated
                     }
