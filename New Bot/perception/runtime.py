@@ -376,9 +376,12 @@ class PerceptionRuntime:
         }
         if nouns and not any(
             word == label
-            or word in label
-            or label in word
             or bool(aliases.get(word, {word}) & label_words)
+            or (
+                len(word) > 3
+                and word.endswith("s")
+                and word[:-1] in label_words
+            )
             for word in nouns
         ):
             return False
