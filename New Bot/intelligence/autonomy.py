@@ -97,11 +97,20 @@ class AutonomousTaskRunner:
         if not goal:
             return {"success": False, "message": "An autonomous goal is required."}
 
+        # A new explicit user goal supersedes the previous autonomous goal.
+        # Invalidate the old worker before starting the replacement so it
+        # cannot issue stale movement commands after the handoff.
+        with self._lock:
+            replacing_active_goal = self._active.is_set()
+        if replacing_active_goal:
+            print("[AUTONOMY] Replacing the active goal with a new user goal.", flush=True)
+            self.stop()
+
         with self._lock:
             if self._active.is_set():
                 return {
                     "success": False,
-                    "message": "An autonomous task is already active. Stop it before starting another.",
+                    "message": "Another autonomous task became active; the new goal was not started.",
                     "goal": self._status.get("goal"),
                 }
             self._generation += 1
@@ -273,13 +282,19 @@ class AutonomousTaskRunner:
             "before issuing another movement command.\n"
             "2. Prefer the fast detector and existing object tracker when suitable; use "
             "Florence-backed visual inspection when the fast detector cannot identify or "
-            "reacquire the requested target. Choose tools based on the situation.\n"
+            "reacquire the requested target. Choose tools based on the situation. If "
+            "start_object_tracking fails, do not invent a tracking_id or call "
+            "get_object_tracking with a placeholder; inspect or search again instead.\n"
             "3. Use bounding-box position to reason about target direction. Apparent box "
             "size/area is only a rough relative-proximity cue; it is not a metric distance. "
             "Never invent centimeters or other measured distances.\n"
             "4. For a following goal, maintain the relationship requested by the user. "
-            "Do not treat the target becoming close as task completion: you may hold position "
-            "while continuing to observe, then move again if the target changes position.\n"
+            "Use the reported normalized center and apparent_size_ratio to decide whether "
+            "to turn, advance, reverse, or hold. A visible target that is small in frame "
+            "and reasonably centered generally calls for a short forward pulse; a target "
+            "far to one side calls for a corrective turn. If it occupies roughly 30% of "
+            "the frame, hold position while continuing to monitor it. Do not treat the "
+            "target becoming close as task completion; move again if it changes position.\n"
             "5. If the target disappears, stop first. Use its last known position and scene "
             "observations to choose a search strategy. Try short, bounded turns in a chosen "
             "direction, inspect again, and adapt. Do not blindly spin or drive while the "
@@ -293,7 +308,12 @@ class AutonomousTaskRunner:
             "or cannot be assessed.\n"
             "8. Use stop_robot to stop when holding position, when a search is uncertain, "
             "or when the goal is complete. A temporary stop does not end a follow goal.\n"
-            "9. Release optical-flow tracking sessions with stop_object_tracking or "
+            "9. Do not poll get_object_tracking repeatedly without making a decision. "
+            "One tracking result is a fresh observation: if the target is visible, decide "
+            "whether to move or hold; if it is lost, choose a deliberate search or "
+            "reacquisition action. Do not call get_object_tracking more than once in a "
+            "row unless you have just moved or the previous result indicated a transition. "
+            "Release optical-flow tracking sessions with stop_object_tracking or "
             "stop_all_object_tracking when no longer needed. "
             "10. Continue selecting tools until the goal is achieved, the user cancels, or "
             "safe progress is not possible. When genuinely complete, respond with "
