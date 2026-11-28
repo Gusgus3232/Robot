@@ -249,6 +249,14 @@ class AutonomousTaskRunner:
                 return result, False
 
         result = self.registry.execute(name, arguments)
+        if self._cancel.is_set() or generation != self._generation:
+            if name == "start_object_tracking":
+                self._cleanup_tracking()
+            return {
+                "success": False,
+                "tool": name,
+                "error": "Task was cancelled while the tool was running.",
+            }, visual_observed
         if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
             visual_observed = True
         return result, visual_observed
