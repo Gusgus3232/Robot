@@ -30,6 +30,7 @@ class MovementTools:
         self._motion_task = None
         self._owner = None
         self._priority = 0
+        self._sequence_task = None
 
         self._run(self.drive.connect())
         self._register_tools(registry)
@@ -44,6 +45,36 @@ class MovementTools:
         return future.result()
 
     def _register_tools(self, registry):
+        registry.register(
+            name="run_movement_sequence",
+            description=(
+                "Execute an ordered sequence of timed movement steps. Use this "
+                "for requests containing multiple movements, such as forward, "
+                "turn left, then reverse. Each step starts only after the "
+                "previous step duration has elapsed. Include a duration for "
+                "every step. The sequence stops the motors when complete."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "description": "Ordered movement steps; each duration is in seconds.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "linear": {"type": "number"},
+                                "angular": {"type": "number"},
+                                "duration": {"type": "number"}
+                            },
+                            "required": ["linear", "angular", "duration"]
+                        }
+                    }
+                },
+                "required": ["steps"]
+            },
+            handler=self.run_sequence
+        )
         registry.register(
             name="move_robot",
             description=(
@@ -80,6 +111,10 @@ class MovementTools:
         )
 
     async def _replace_motion(self, linear, angular, duration, owner):
+        current_task = asyncio.current_task()
+        if self._sequence_task is not None and current_task is not self._sequence_task:
+            self._sequence_task.cancel()
+            self._sequence_task = None
         priority = MOTION_PRIORITY.get(owner)
         if priority is None:
             raise ValueError(f"Unknown movement owner: {owner}")
@@ -149,6 +184,44 @@ class MovementTools:
                 except Exception as stop_error:
                     print(f"[MOTOR] Stop after failure also failed: {stop_error}")
 
+    async def _sequence_runner(self, steps):
+        try:
+            for index, step in enumerate(steps, start=1):
+                accepted = await self._replace_motion(
+                    step["linear"], step["angular"], step["duration"], "manual"
+                )
+                if not accepted:
+                    return {"success": False, "completed_steps": index - 1,
+                            "status": "Sequence interrupted by another motion owner."}
+                await asyncio.sleep(step["duration"])
+            await self._stop_motion(owner="manual")
+            return {"success": True, "completed_steps": len(steps),
+                    "status": "Movement sequence completed and motors stopped."}
+        finally:
+            if self._sequence_task is asyncio.current_task():
+                self._sequence_task = None
+
+    def run_sequence(self, steps):
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("steps must be a non-empty list.")
+        normalized = []
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict):
+                raise ValueError(f"Step {index + 1} must be an object.")
+            duration = float(step["duration"])
+            if duration <= 0 or duration > MAX_DURATION:
+                raise ValueError(f"Step {index + 1} duration must be between 0 and {MAX_DURATION} seconds.")
+            normalized.append({
+                "linear": max(-1.0, min(1.0, float(step["linear"]))),
+                "angular": max(-1.0, min(1.0, float(step["angular"]))),
+                "duration": duration
+            })
+        async def execute():
+            task = asyncio.create_task(self._sequence_runner(normalized))
+            self._sequence_task = task
+            return await task
+        return self._run(execute())
+
     def move(self, linear, angular, duration=None, owner="manual"):
         linear = max(-1.0, min(1.0, float(linear)))
         angular = max(-1.0, min(1.0, float(angular)))
@@ -173,6 +246,10 @@ class MovementTools:
         }
 
     async def _stop_motion(self, owner=None, force=False):
+        sequence_task = self._sequence_task
+        if sequence_task is not None and sequence_task is not asyncio.current_task():
+            sequence_task.cancel()
+            self._sequence_task = None
         if not force and owner is not None and self._owner != owner:
             return False
 
