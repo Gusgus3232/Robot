@@ -106,7 +106,7 @@ class BleMakeblockDrive(DriveInterface):
             self._last_reply = line
             if line.startswith("OK STATUS "):
                 self._last_status = self._parse_status(line)
-            print(f"\\n[BLE RX] {line}", flush=True)
+            print(f"\n[BLE RX] {line}", flush=True)
             if self._pending:
                 future = self._pending.popleft()
                 if not future.done():
