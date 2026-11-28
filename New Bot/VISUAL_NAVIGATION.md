@@ -1,9 +1,26 @@
 # Visual Object Approach and Following
 
-The camera-based navigation behaviors use the existing IP Webcam video stream and
-the Florence-2 open-vocabulary detector.
+Visual navigation uses the live IP Webcam stream and the three existing vision
+components. It does not introduce a second motor-control path.
 
-## Install the optional vision dependencies
+## Recognition and tracking order
+
+1. **RT-DETR + ByteTrack** runs continuously in the background. It is the
+   first-choice detector for common objects such as cups, chairs, cats, and
+   people. Color words such as "red cup" are checked against the detected
+   object's image region.
+2. **FlowObjectTracker** is initialized on the selected object and tracks its
+   visual features between detector updates. This keeps the same physical
+   target selected without running a large recognition model on every frame.
+3. **Florence-2** is loaded lazily and called only when RT-DETR cannot find the
+   requested target, or a later fast reacquisition fails. It is not the
+   per-frame tracker.
+
+The fast detector must initialize successfully before navigation is allowed to
+move. If it fails to load, navigation refuses to move rather than operating
+without the fast obstacle-detection path.
+
+## Install the vision dependencies
 
 From the `New Bot` directory, run:
 
@@ -11,9 +28,9 @@ From the `New Bot` directory, run:
 python -m pip install -r requirements-vision.txt
 ```
 
-The first visual command downloads the Florence-2 model from Hugging Face. It may
-take several minutes and requires an internet connection. Later runs reuse the
-local model cache.
+RT-DETR weights are downloaded by Ultralytics on first startup if they are not
+already cached. Florence-2 model files are downloaded from Hugging Face only
+when a target requires the fallback. Both are cached for later runs.
 
 ## Voice commands
 
@@ -23,30 +40,37 @@ local model cache.
 - "Hey robot, keep following the person"
 - "Hey robot, stop"
 
-Typed commands use the same parser and can be used for initial testing.
+Typed commands use the same command parser.
 
-## Behavior
+## Movement ownership and cancellation
 
-- **Approach** searches for the requested object, steers toward its image center,
-  and stops when its bounding box reaches the configured image-area threshold.
-- **Follow** continuously reacquires the requested object and maintains a visual
-  spacing buffer. It is intentionally slower than approach.
-- If the target is not detected, the robot stops immediately. Approach gives up
-  after a short reacquisition window; follow keeps searching while stopped.
-- If the detector identifies an obstacle in the forward image corridor, the
+Every visual movement pulse goes through
+`MovementTools.move(linear, angular, duration=0.35)`, which uses the existing
+`MotionController`. Stops go through `MovementTools.stop()`. Visual navigation
+does not access BLE, the drive interface, or firmware directly.
+
+Each pulse is time-bounded. The controller automatically stops the pulse while
+the next visual observation is processed. Manual movement, a movement sequence,
+or an explicit stop cancels visual navigation first. A cancelled navigation
+worker is prevented from issuing later commands or stopping a newer manual
+command.
+
+## Behavior and limitations
+
+- **Approach** steers toward the target and stops when its bounding box reaches
+  the configured image-area threshold.
+- **Follow** maintains a visual spacing buffer and continues tracking as the
+  target moves.
+- If tracking is lost, the robot stops while attempting reacquisition. RT-DETR
+  is tried first; Florence-2 is retried only if needed.
+- If the fast detector sees an obstacle in the forward image corridor, the
   robot stops. It does not attempt speculative obstacle-avoidance turns.
-- A new visual task is rejected while another visual task is active. Say "stop"
-  before starting a different target.
-
-## Important limitations
-
-This is monocular image-based navigation. Bounding-box size is only a rough
-proximity cue; it is not a measured distance. The current camera does not provide
-depth, wheel odometry, or a mapped free-space model. Object recognition can miss
-or misclassify objects, especially under poor lighting, occlusion, motion blur,
-or when the requested object is small.
+- Bounding-box size is only a rough proximity cue, not a measured distance.
+  The system has no depth camera, wheel odometry, or mapped free-space model.
+- Object detection and optical flow can fail under occlusion, poor lighting,
+  motion blur, or on objects with few visual features.
 
 Use a clear, open test area, low speed, and a soft/low-risk target. Supervise the
 robot and keep an immediate physical stop available. Do not test near stairs,
-people, pets, glass, fragile objects, or other hazards. Visual tracking is not a
+people, pets, glass, fragile objects, or other hazards. This is not a
 safety-rated collision-avoidance system.
