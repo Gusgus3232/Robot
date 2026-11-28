@@ -1,4 +1,3 @@
-
 import json
 
 from intelligence.tool_router import ToolRouter
@@ -31,9 +30,13 @@ class RobotAgent:
                     "You may combine multiple tools and use their results "
                     "to determine subsequent actions.\n"
                     "Do not call tools unnecessarily.\n"
-                    "Do not invent tool results or claim an action succeeded "
-                    "unless a tool confirms it.\n"
-                    "If a capability is unavailable, explain that clearly.\n"
+                    "Never claim a physical action started, happened, or "
+                    "completed unless the corresponding tool was actually "
+                    "executed successfully and its result confirms that "
+                    "state. Never invent motor sounds, movement, timers, "
+                    "sensor readings, or tool confirmations.\n"
+                    "If a capability is unavailable or a tool fails, "
+                    "explain that clearly.\n"
                     "Be concise and conversational."
                 )
             }
@@ -48,13 +51,18 @@ class RobotAgent:
             "content": user_text
         })
 
-        # Determine which capabilities are relevant to this request.
         relevant_tools = self.router.route(
             user_text,
             conversation=self.messages
         )
 
         tool_schemas = self.tools.get_schemas(relevant_tools)
+        required_motion_tools = {
+            name for name in relevant_tools
+            if name in ("move_robot", "stop_robot")
+        }
+        successful_motion_tools = set()
+        failed_motion_results = []
 
         tool_call_count = 0
 
@@ -67,6 +75,21 @@ class RobotAgent:
             tool_calls = response.get("tool_calls", [])
 
             if not tool_calls:
+                if required_motion_tools - successful_motion_tools:
+                    if failed_motion_results:
+                        last_error = failed_motion_results[-1].get(
+                            "error", "Unknown tool failure."
+                        )
+                        return (
+                            "I could not execute that movement command: "
+                            + str(last_error)
+                        )
+                    return (
+                        "I did not execute the requested movement command. "
+                        "The motor tool was not called, so the robot has "
+                        "not been confirmed to move."
+                    )
+
                 answer = response.get("content", "").strip()
 
                 raw_message = response.get("raw", {}).get("message")
@@ -103,7 +126,6 @@ class RobotAgent:
                 tool_name = function.get("name")
                 arguments = function.get("arguments", {})
 
-                # Never execute a tool the router did not select.
                 if tool_name not in relevant_tools:
                     result = {
                         "success": False,
@@ -135,6 +157,12 @@ class RobotAgent:
 
                 tool_call_count += 1
 
+                if tool_name in required_motion_tools:
+                    if result.get("success") and result.get("result", {}).get("success", True):
+                        successful_motion_tools.add(tool_name)
+                    else:
+                        failed_motion_results.append(result)
+
                 print(f"[Agent] Tool result: {result}")
 
                 self.messages.append({
@@ -142,4 +170,6 @@ class RobotAgent:
                     "content": json.dumps(result)
                 })
 
+        if required_motion_tools - successful_motion_tools:
+            return "I could not confirm that the requested movement was executed."
         return "I couldn't complete that request."
