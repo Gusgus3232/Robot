@@ -54,7 +54,7 @@ class ObjectWorldModel:
             "sources": [source],
             "timestamp": now,
             "last_seen": now,
-            "visible": source == "rtdetr"
+            "visible": source == "yoloe"
         }
 
         return object_id
@@ -125,7 +125,7 @@ class ObjectWorldModel:
 
             for detection in detections:
                 track_id = detection["id"]
-                mapping_key = ("rtdetr", track_id)
+                mapping_key = ("yoloe", track_id)
 
                 object_id = None
 
@@ -137,11 +137,11 @@ class ObjectWorldModel:
 
                 if object_id is None:
                     object_id = self._new_object(
-                        detection, "rtdetr"
+                        detection, "yoloe"
                     )
                 else:
                     self._update_object(
-                        object_id, detection, "rtdetr"
+                        object_id, detection, "yoloe"
                     )
 
                 self.objects[object_id]["visible"] = True
