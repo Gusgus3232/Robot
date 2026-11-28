@@ -89,8 +89,9 @@ def build_robot():
                 "perception, spatial observations, local obstacle checks, "
                 "movement, and replanning internally. Do not combine it "
                 "with separate inspect_visual_input or move_robot calls "
-                "for the same navigation task. It reports whether visual "
-                "proximity was achieved or navigation was blocked."
+                "for the same navigation task. It uses short timed movement "
+                "pulses and stops if the target is lost or an obstacle is "
+                "detected in the forward corridor."
             ),
             parameters={
                 "type": "object",
