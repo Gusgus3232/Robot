@@ -127,6 +127,11 @@ class AutonomousTaskRunner:
         print(f"[AUTONOMY] Started goal: {goal}", flush=True)
         return {"success": True, "status": "started", "goal": goal}
 
+    def _cleanup_tracking(self):
+        if "stop_all_object_tracking" in self.registry.list_tools():
+            return self.registry.execute("stop_all_object_tracking", {})
+        return None
+
     def stop(self):
         with self._lock:
             was_active = self._active.is_set()
@@ -142,6 +147,7 @@ class AutonomousTaskRunner:
         # This stop replaces any in-flight timed movement. A worker that
         # returns from an LLM request later sees the generation change.
         result = self.registry.execute("stop_robot", {})
+        self._cleanup_tracking()
         print("[AUTONOMY] Stop requested.", flush=True)
         return {
             "success": bool(result.get("success")),
@@ -252,7 +258,9 @@ class AutonomousTaskRunner:
             "or cannot be assessed.\n"
             "8. Use stop_robot to stop when holding position, when a search is uncertain, "
             "or when the goal is complete. A temporary stop does not end a follow goal.\n"
-            "9. Continue selecting tools until the goal is achieved, the user cancels, or "
+            "9. Release optical-flow tracking sessions with stop_object_tracking or "
+            "stop_all_object_tracking when no longer needed. "
+            "10. Continue selecting tools until the goal is achieved, the user cancels, or "
             "safe progress is not possible. When genuinely complete, respond with "
             "'TASK_COMPLETE: ' followed by a concise result. If you must abandon safely, "
             "respond with 'TASK_ABORT: ' and explain why. Do not end with an ordinary "
@@ -392,8 +400,9 @@ class AutonomousTaskRunner:
             if generation == self._generation:
                 try:
                     self.registry.execute("stop_robot", {})
+                    self._cleanup_tracking()
                 except Exception as error:
-                    print(f"[AUTONOMY] Final stop failed: {error}", flush=True)
+                    print(f"[AUTONOMY] Final cleanup failed: {error}", flush=True)
                 with self._lock:
                     final_state = self._status.get("state")
                     if final_state in ("thinking", "acting", "observing", "starting"):
