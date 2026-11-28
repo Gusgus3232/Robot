@@ -2,12 +2,12 @@ from pathlib import Path
 
 from intelligence.providers.ollama import OllamaProvider
 from intelligence.agent import RobotAgent
+from intelligence.autonomy import AutonomousTaskRunner
 from intelligence.conversation import RobotConversation
 from robot.tools.registry import ToolRegistry
 
 from robot.hardware.drive import BleMakeblockDrive
 from robot.tools.movement import MovementTools
-from robot.tools.navigation import NavigationController
 
 from perception.runtime import PerceptionRuntime
 from perception.tools import register_perception_tools
@@ -71,87 +71,15 @@ def build_robot():
 
         print("Motor controller connected.")
 
-        navigation = NavigationController(
-            perception=runtime,
-            movement=movement_tools,
-            close_area=0.12,
-            follow_area=0.08,
-            center_tolerance=0.15
-        )
-
-        registry.register(
-            name="navigate_to_object",
-            description=(
-                "Goal-directed visual navigation. Use this when the user "
-                "asks the robot to drive to, approach, or reach a visible "
-                "object or person. Examples: drive to the books, go to the "
-                "shoe, approach the chair. Navigation uses RT-DETR/ByteTrack "
-                "for primary detection, the dedicated optical-flow tracker "
-                "for continuous target tracking, and Florence-2 only when "
-                "the fast detector cannot find or reacquire the target. "
-                "It controls movement through the shared MotionController. "
-                "Do not combine it with separate inspect_visual_input or "
-                "move_robot calls for the same navigation task. Camera-based "
-                "obstacle avoidance is not enabled."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "The object or person to reach."
-                    },
-                    "max_steps": {
-                        "type": "integer",
-                        "description": "Maximum navigation iterations."
-                    }
-                },
-                "required": ["target"]
-            },
-            handler=navigation.navigate
-        )
-
-        def follow_object(target):
-            return navigation.navigate(target, behavior="follow")
-
-        registry.register(
-            name="follow_object",
-            description=(
-                "Continuously follow a visible object or animal while maintaining "
-                "a visual distance buffer. Use for requests such as 'follow the cat' "
-                "or 'keep following that person'. Uses RT-DETR/ByteTrack first, "
-                "dedicated optical-flow tracking between detections, and Florence-2 "
-                "only as a fallback. Say stop to cancel. Camera-based obstacle "
-                "avoidance is not enabled."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "target": {
-                        "type": "string",
-                        "description": "The object or animal to follow."
-                    }
-                },
-                "required": ["target"]
-            },
-            handler=follow_object
-        )
-
-        registry.register(
-            name="stop_navigation",
-            description="Cancel the active visual approach or follow task and stop the motors.",
-            parameters={"type": "object", "properties": {}, "required": []},
-            handler=navigation.stop
-        )
-
-        registry.register(
-            name="get_navigation_status",
-            description="Get the current visual navigation behavior, target, and tracking state.",
-            parameters={"type": "object", "properties": {}, "required": []},
-            handler=navigation.get_status
-        )
-
         provider = OllamaProvider(model="llama3.1:latest")
+        autonomy = AutonomousTaskRunner(
+            provider=provider,
+            registry=registry,
+            perception=runtime
+        )
+        autonomy.register_tools(registry)
+
+
 
         agent = RobotAgent(
             provider=provider,
