@@ -15,6 +15,8 @@ NAVIGATION_PULSE_SECONDS = 0.35
 TARGET_LOST_GRACE = 1.0
 FLORENCE_RETRY_INTERVAL = 5.0
 MAX_FAST_DETECTION_AGE = 2.5
+MAX_LINEAR_SPEED = 1.0
+MAX_ANGULAR_SPEED = 1.0
 
 
 class NavigationController:
@@ -175,8 +177,10 @@ class NavigationController:
 
     def _steer_or_advance(self, target, behavior, generation):
         error = target["center"][0] - 0.5
-        turn_speed = 0.30 if behavior == "follow" else 0.35
-        linear_speed = 0.30 if behavior == "follow" else 0.40
+        # Use the full normalized output range for all visual navigation.
+        # MotionController remains the sole owner and clamps to [-1.0, 1.0].
+        turn_speed = MAX_ANGULAR_SPEED
+        linear_speed = MAX_LINEAR_SPEED
 
         if abs(error) > self.center_tolerance:
             angular = -turn_speed if error > 0 else turn_speed
