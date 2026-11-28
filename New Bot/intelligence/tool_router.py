@@ -15,6 +15,15 @@ class ToolRouter:
         if "describe_scene" not in available_tools:
             return None
 
+        # A compound goal that includes movement must be handed to the
+        # autonomous planner rather than consumed as a one-shot camera query.
+        if re.search(
+            r"\\b(follow|following|track|stay\\s+with|go\\s+to|drive\\s+to|"
+            r"move\\s+to|navigate\\s+to|head\\s+to|approach|reach)\\b",
+            text
+        ):
+            return None
+
         scene_patterns = (
             r"\bdescribe what you see\b",
             r"\bwhat do you see\b",
