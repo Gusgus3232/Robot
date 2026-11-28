@@ -243,10 +243,11 @@ def register_perception_tools(registry, runtime):
     registry.register(
         name="get_object_tracking",
         description=(
-            "Get the latest optical-flow tracking result for a tracking_id. "
+            "Get one current optical-flow tracking observation for a tracking_id. "
             "Returns visibility, normalized image position, apparent size, and "
-            "a rough relative-proximity hint. Use repeatedly to observe motion "
-            "without rerunning object detection on every frame."
+            "a rough relative-proximity hint. The tracker updates continuously, "
+            "so do not poll this tool repeatedly in a tight loop. After receiving "
+            "a result, decide whether to move, hold, search, or reacquire."
         ),
         parameters={
             "type": "object",
