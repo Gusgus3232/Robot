@@ -485,7 +485,9 @@ class NavigationController:
         self._set_status(
             active=False,
             state="stopped",
-            message="Visual navigation stop requested."
+            message="Visual navigation stop requested.",
+            target_id=None,
+            perception_source=None
         )
         return {
             "success": True,
