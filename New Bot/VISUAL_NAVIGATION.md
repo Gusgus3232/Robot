@@ -31,8 +31,8 @@ Typed commands use the same parser and can be used for initial testing.
   and stops when its bounding box reaches the configured image-area threshold.
 - **Follow** continuously reacquires the requested object and maintains a visual
   spacing buffer. It is intentionally slower than approach.
-- If the target is not detected, the robot stops immediately and waits for it to
-  become visible again.
+- If the target is not detected, the robot stops immediately. Approach gives up
+  after a short reacquisition window; follow keeps searching while stopped.
 - If the detector identifies an obstacle in the forward image corridor, the
   robot stops. It does not attempt speculative obstacle-avoidance turns.
 - A new visual task is rejected while another visual task is active. Say "stop"
