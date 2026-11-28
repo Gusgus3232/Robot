@@ -348,6 +348,8 @@ class NavigationController:
                 self.perception.get_tracked_target(target_id)
                 if tracking else None
             )
+            if self._cancel.is_set() or generation != self._generation:
+                return
 
             if tracked is None:
                 self._stop_motion(generation=generation)
@@ -372,6 +374,9 @@ class NavigationController:
                 )
                 if allow_florence:
                     last_florence_attempt = now
+
+                if self._cancel.is_set() or generation != self._generation:
+                    return
 
                 if candidate is not None:
                     if target_id is not None:
