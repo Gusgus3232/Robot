@@ -177,6 +177,8 @@ class MovementTools:
         try:
             if self.controller is not None and self.loop.is_running():
                 self._run(self.controller.shutdown())
+        except Exception as error:
+            print(f"[MOTOR] Shutdown warning: {error}")
         finally:
             self._closed = True
             if self.loop.is_running():
