@@ -45,6 +45,7 @@ class BleMakeblockDrive(DriveInterface):
         self.write_response = False
         self.command_lock = asyncio.Lock()
         self._notification_buffer = ""
+        self._pending_ack = None
 
     @property
     def is_connected(self):
@@ -121,6 +122,11 @@ class BleMakeblockDrive(DriveInterface):
             line, self._notification_buffer = self._notification_buffer.split("\n", 1)
             line = line.strip()
             if line and line != "READY":
+                pending = self._pending_ack
+                if pending is not None:
+                    expected, future = pending
+                    if line.startswith(expected) and not future.done():
+                        future.set_result(line)
                 print(f"[BLE RX] {line}", flush=True)
 
     async def _send(self, command):
@@ -129,17 +135,44 @@ class BleMakeblockDrive(DriveInterface):
         if self.write_characteristic is None:
             raise RuntimeError("BLE write characteristic is unavailable.")
 
-        payload = (command.strip() + "\n").encode("utf-8")
+        normalized_command = command.strip()
+        payload = (normalized_command + "\n").encode("utf-8")
+        expected_ack = None
+        if normalized_command.startswith("DRIVE "):
+            expected_ack = "OK DRIVE"
+        elif normalized_command == "STOP":
+            expected_ack = "OK STOP"
+        elif normalized_command == "STATUS":
+            expected_ack = "OK STATUS"
+
         async with self.command_lock:
-            for offset in range(0, len(payload), BLE_PACKET_SIZE):
-                packet = payload[offset:offset + BLE_PACKET_SIZE]
-                await self.client.write_gatt_char(
-                    self.write_characteristic,
-                    packet,
-                    response=self.write_response
-                )
-                if offset + BLE_PACKET_SIZE < len(payload):
-                    await asyncio.sleep(0.02)
+            loop = asyncio.get_running_loop()
+            pending = None
+            if expected_ack is not None:
+                pending = (expected_ack, loop.create_future())
+                self._pending_ack = pending
+
+            try:
+                for offset in range(0, len(payload), BLE_PACKET_SIZE):
+                    packet = payload[offset:offset + BLE_PACKET_SIZE]
+                    await self.client.write_gatt_char(
+                        self.write_characteristic,
+                        packet,
+                        response=self.write_response
+                    )
+                    if offset + BLE_PACKET_SIZE < len(payload):
+                        await asyncio.sleep(0.02)
+
+                if pending is not None:
+                    try:
+                        return await asyncio.wait_for(pending[1], timeout=2.0)
+                    except asyncio.TimeoutError as error:
+                        raise RuntimeError(
+                            f"Motor firmware did not acknowledge {normalized_command!r}."
+                        ) from error
+            finally:
+                if self._pending_ack is pending:
+                    self._pending_ack = None
 
     @staticmethod
     def mix(linear, angular, max_output=200):
@@ -181,6 +214,7 @@ class BleMakeblockDrive(DriveInterface):
         self.write_characteristic = None
         self.notify_characteristic = None
         self._notification_buffer = ""
+        self._pending_ack = None
         print("[BLE] Disconnected.")
 
 
