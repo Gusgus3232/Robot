@@ -130,7 +130,10 @@ class NavigationController:
         if previous_id is not None and previous_id != -1:
             same_track = [
                 obj for obj in targets
-                if obj.get("id") == previous_id
+                if (
+                    obj.get("id") == previous_id
+                    and obj.get("source") == "rtdetr_bytetrack"
+                )
             ]
             if same_track:
                 return max(
@@ -349,6 +352,11 @@ class NavigationController:
         # world-model ID or the detector's ByteTrack ID as tracker identity.
         target_id = f"navigation-{generation}"
         target_object["_tracking_id"] = target_id
+        target_object["_detector_id"] = (
+            target_object.get("id")
+            if target_object.get("source") == "rtdetr_bytetrack"
+            else None
+        )
         tracking = self.perception.start_tracking(target_object)
         last_seen = time.monotonic()
         last_florence_attempt = last_seen
@@ -415,13 +423,18 @@ class NavigationController:
                     height,
                     allow_florence=False,
                     previous_box=target_object.get("box"),
-                    previous_id=target_object.get("id")
+                    previous_id=target_object.get("_detector_id")
                 )
                 if self._cancel.is_set() or generation != self._generation:
                     return
 
                 if candidate is not None:
                     candidate["_tracking_id"] = target_id
+                    candidate["_detector_id"] = (
+                        candidate.get("id")
+                        if candidate.get("source") == "rtdetr_bytetrack"
+                        else None
+                    )
                     target_object = candidate
                     tracking = self.perception.start_tracking(candidate)
                     tracked = candidate
@@ -467,12 +480,17 @@ class NavigationController:
                             height,
                             allow_florence=True,
                             previous_box=target_object.get("box"),
-                            previous_id=target_object.get("id")
+                            previous_id=target_object.get("_detector_id")
                         )
                         last_florence_attempt = time.monotonic()
                         florence_attempted_during_loss = True
                         if candidate is not None:
                             candidate["_tracking_id"] = target_id
+                            candidate["_detector_id"] = (
+                                candidate.get("id")
+                                if candidate.get("source") == "rtdetr_bytetrack"
+                                else None
+                            )
                             target_object = candidate
                             tracking = self.perception.start_tracking(candidate)
                             tracked = candidate
