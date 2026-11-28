@@ -139,7 +139,7 @@ class NavigationController:
                 obj for obj in targets
                 if (
                     obj.get("id") == previous_id
-                    and obj.get("source") == "rtdetr_bytetrack"
+                    and obj.get("source") == "yoloe_bytetrack"
                 )
             ]
             if same_track:
@@ -429,19 +429,17 @@ class NavigationController:
         target_object["_tracking_id"] = target_id
         target_object["_detector_id"] = (
             target_object.get("id")
-            if target_object.get("source") == "rtdetr_bytetrack"
+            if target_object.get("source") == "yoloe_bytetrack"
             else None
         )
         tracking = self.perception.start_tracking(target_object)
         last_seen = time.monotonic()
         last_florence_attempt = last_seen
         florence_attempted_during_loss = False
-        # Semantic checks run in the background. Optical flow remains the
-        # high-rate path; Florence periodically re-anchors its box without
-        # holding up steering or motor commands.
-        semantic_check = None
-        next_semantic_check = last_seen + 1.5
-        semantic_expansion = 2.5
+        # Re-anchor the optical-flow box from the continuously updated YOLOE
+        # scene detections. This reuses an existing snapshot; no second model
+        # inference or blocking Florence request is added to the drive loop.
+        next_detector_reanchor = last_seen + 1.0
         step = 0
 
         self._set_status(
@@ -495,174 +493,37 @@ class NavigationController:
                 return
 
             now = time.monotonic()
-            if semantic_check is not None and semantic_check["future"].done():
+            if (
+                tracking
+                and tracked is not None
+                and now >= next_detector_reanchor
+            ):
+                reference_box = tracked.get(
+                    "box", target_object.get("box")
+                )
                 try:
-                    result = semantic_check["future"].result()
-                    # Compare against the exact box used to place the
-                    # Florence crop, not the newer box at inference completion.
-                    predicted_box = semantic_check["reference_box"]
-                    offset_x, offset_y = semantic_check["offset"]
-                    detections = result.get("detections", [])
-                    crop_width, crop_height = semantic_check["crop_size"]
-                    frame_height, frame_width = semantic_check["frame"].shape[:2]
-                    wide_search = (
-                        crop_width * crop_height
-                        >= 0.80 * frame_width * frame_height
+                    correction = self.perception.reanchor_tracking_from_fast(
+                        target_id, target, reference_box
                     )
-                    candidates = []
-                    for detection in result.get("detections", []):
-                        local_box = detection.get("box")
-                        if not local_box or len(local_box) != 4:
-                            continue
-                        full_box = [
-                            int(local_box[0] + offset_x),
-                            int(local_box[1] + offset_y),
-                            int(local_box[2] + offset_x),
-                            int(local_box[3] + offset_y)
-                        ]
-                        overlap = box_iou(full_box, predicted_box)
-                        old_cx = (predicted_box[0] + predicted_box[2]) / 2.0
-                        old_cy = (predicted_box[1] + predicted_box[3]) / 2.0
-                        new_cx = (full_box[0] + full_box[2]) / 2.0
-                        new_cy = (full_box[1] + full_box[3]) / 2.0
-                        center_distance = (
-                            (new_cx - old_cx) ** 2
-                            + (new_cy - old_cy) ** 2
-                        ) ** 0.5
-                        old_diagonal = max(
-                            1.0,
-                            (
-                                (predicted_box[2] - predicted_box[0]) ** 2
-                                + (predicted_box[3] - predicted_box[1]) ** 2
-                            ) ** 0.5
-                        )
-                        if (
-                            overlap >= 0.02
-                            or center_distance <= max(60.0, old_diagonal * 0.75)
-                            or (wide_search and len(detections) == 1)
-                        ):
-                            candidates.append((overlap, -center_distance, detection, full_box))
-
-                    if candidates:
-                        _, _, detection, detected_box = max(
-                            candidates, key=lambda item: (item[0], item[1])
-                        )
-                        # The Florence result belongs to the older request
-                        # frame. Carry its corrected geometry forward using
-                        # the flow displacement/scale since that frame, then
-                        # initialize on the current camera frame.
-                        current_observation = self.perception.get_observation()
-                        current_box = (
-                            tracked.get("box") if tracked is not None
-                            else target_object.get("box")
-                        )
-                        if current_observation is None or not current_box:
-                            current_observation = None
-                            semantic_expansion = 8.0
-                            semantic_check = None
-                            next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
-                            continue
-
-                        ref_width = max(1.0, predicted_box[2] - predicted_box[0])
-                        ref_height = max(1.0, predicted_box[3] - predicted_box[1])
-                        current_width = max(1.0, current_box[2] - current_box[0])
-                        current_height = max(1.0, current_box[3] - current_box[1])
-                        scale_x = max(0.5, min(2.0, current_width / ref_width))
-                        scale_y = max(0.5, min(2.0, current_height / ref_height))
-                        ref_cx = (predicted_box[0] + predicted_box[2]) / 2.0
-                        ref_cy = (predicted_box[1] + predicted_box[3]) / 2.0
-                        current_cx = (current_box[0] + current_box[2]) / 2.0
-                        current_cy = (current_box[1] + current_box[3]) / 2.0
-                        detected_cx = (detected_box[0] + detected_box[2]) / 2.0
-                        detected_cy = (detected_box[1] + detected_box[3]) / 2.0
-                        corrected_width = (
-                            detected_box[2] - detected_box[0]
-                        ) * scale_x
-                        corrected_height = (
-                            detected_box[3] - detected_box[1]
-                        ) * scale_y
-                        corrected_cx = detected_cx + current_cx - ref_cx
-                        corrected_cy = detected_cy + current_cy - ref_cy
-                        current_height_px, current_width_px = (
-                            current_observation["image"].shape[:2]
-                        )
-                        full_box = [
-                            max(0, int(round(corrected_cx - corrected_width / 2.0))),
-                            max(0, int(round(corrected_cy - corrected_height / 2.0))),
-                            min(current_width_px, int(round(corrected_cx + corrected_width / 2.0))),
-                            min(current_height_px, int(round(corrected_cy + corrected_height / 2.0)))
-                        ]
-                        if full_box[2] <= full_box[0] or full_box[3] <= full_box[1]:
-                            semantic_expansion = 8.0
-                            semantic_check = None
-                            next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
-                            continue
-
-                        correction = {
-                            **detection,
-                            "box": full_box,
-                            "center": [
-                                (full_box[0] + full_box[2]) // 2,
-                                (full_box[1] + full_box[3]) // 2
-                            ],
-                            "source": "florence2_reanchor",
-                            "_tracking_id": target_id,
-                            "_detector_id": None,
-                            "_tracking_frame": current_observation["image"],
-                            "_frame_timestamp": current_observation["timestamp"]
-                        }
-                        if self.perception.start_tracking(correction):
-                            target_object = correction
-                            tracked = correction
-                            tracking = True
-                            semantic_expansion = 2.5
-                            last_seen = now
-                            print(
-                                "[NAV] Florence semantically re-anchored "
-                                f"'{target}' at {full_box}."
-                            )
-                            self._set_status(
-                                state="tracking",
-                                message=f"Florence corrected the tracked box for {target}.",
-                                perception_source="florence2_reanchor",
-                                target_id=target_id
-                            )
-                    else:
-                        # Widen the next semantic search to the full frame.
-                        # This recovers when optical flow has drifted far
-                        # enough that the target is outside the local crop.
-                        semantic_expansion = 8.0
-                        print(
-                            f"[NAV] Florence check did not find a plausible "
-                            f"match for '{target}'; widening the next check."
-                        )
                 except Exception as error:
+                    correction = None
                     print(
-                        f"[NAV] Florence re-anchor failed: "
+                        f"[NAV] YOLOE re-anchor failed: "
                         f"{type(error).__name__}: {error}"
                     )
-                semantic_check = None
-                next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
 
-            if (
-                semantic_check is None
-                and tracking
-                and tracked is not None
-                and now >= next_semantic_check
-            ):
-                try:
-                    request = self.perception.request_tracking_correction(
-                        target,
-                        tracked.get("box", target_object.get("box")),
-                        expansion=semantic_expansion
+                if correction is not None:
+                    correction["_detector_id"] = correction.get("id")
+                    target_object = correction
+                    tracked = correction
+                    last_seen = now
+                    self._set_status(
+                        state="tracking",
+                        message=f"YOLOE refreshed the tracked box for {target}.",
+                        perception_source="yoloe_bytetrack",
+                        target_id=target_id
                     )
-                    if request is not None:
-                        semantic_check = request
-                except Exception as error:
-                    print(
-                        f"[NAV] Could not schedule Florence re-anchor: {error}"
-                    )
-                next_semantic_check = now + FLORENCE_RECHECK_INTERVAL
+                next_detector_reanchor = now + 1.0
 
             if tracked is None:
                 # Reacquisition is a fresh fast-detector query. The target
@@ -683,7 +544,7 @@ class NavigationController:
                     candidate["_tracking_id"] = target_id
                     candidate["_detector_id"] = (
                         candidate.get("id")
-                        if candidate.get("source") == "rtdetr_bytetrack"
+                        if candidate.get("source") == "yoloe_bytetrack"
                         else None
                     )
                     target_object = candidate
@@ -693,7 +554,7 @@ class NavigationController:
                     florence_attempted_during_loss = False
                     source = (
                         "optical_flow" if tracking
-                        else candidate.get("source", "rtdetr_bytetrack")
+                        else candidate.get("source", "yoloe_bytetrack")
                     )
                     self._set_status(
                         state="tracking",
@@ -716,7 +577,7 @@ class NavigationController:
                             state="searching",
                             message=(
                                 f"Target {target} temporarily lost. "
-                                "Searching with RT-DETR before Florence-2."
+                                "Searching with YOLOE before Florence-2."
                             )
                         )
 
@@ -747,7 +608,7 @@ class NavigationController:
                             candidate["_tracking_id"] = target_id
                             candidate["_detector_id"] = (
                                 candidate.get("id")
-                                if candidate.get("source") == "rtdetr_bytetrack"
+                                if candidate.get("source") == "yoloe_bytetrack"
                                 else None
                             )
                             target_object = candidate
