@@ -25,7 +25,7 @@ COLOR_WORDS = set(COLOR_RANGES)
 
 
 class PerceptionRuntime:
-    """Live camera, fast RT-DETR perception, on-demand Florence, and flow tracking."""
+    """Live camera, YOLOE scene perception, on-demand Florence, and flow tracking."""
 
     def __init__(self, camera_source):
         self.camera = Camera(source=camera_source)
@@ -416,6 +416,18 @@ class PerceptionRuntime:
             "frame_age_seconds": age,
             "error": self._error,
             "fast_model_loaded": self._fast_perception is not None,
+            "fast_model_name": (
+                getattr(self._fast_perception, "MODEL_NAME", None)
+                if self._fast_perception is not None else None
+            ),
+            "fast_device": (
+                getattr(self._fast_perception, "device_name", None)
+                if self._fast_perception is not None else None
+            ),
+            "fast_backend": (
+                getattr(self._fast_perception, "backend", None)
+                if self._fast_perception is not None else None
+            ),
             "fast_model_ready": (
                 self._fast_ready.is_set()
                 and self._fast_frame_ready.is_set()
