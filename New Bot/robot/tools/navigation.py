@@ -472,11 +472,11 @@ class NavigationController:
                     print(f"[NAV] Reacquired target using {source}.")
                 else:
                     now = time.monotonic()
-                    self._stop_motion(generation=generation)
-
                     lost_for = now - last_seen
-                    # Keep the last gentle command only through a very short
-                    # camera/tracker dropout. Then stop while reacquiring.
+
+                    # Preserve the last gentle movement briefly during a
+                    # single-frame tracker dropout. Stop only after the
+                    # configured motion grace period has actually elapsed.
                     if lost_for >= TARGET_LOSS_MOTION_GRACE:
                         self._stop_motion(generation=generation)
                     if lost_for >= TARGET_LOST_GRACE:
@@ -488,13 +488,17 @@ class NavigationController:
                             )
                         )
 
+                    # Florence-origin targets often are not represented
+                    # by the fast detector. Give Florence one prompt
+                    # reacquisition attempt after the short loss grace for
+                    # BOTH approach and follow, rather than making follow
+                    # wait for the five-second periodic retry.
                     should_try_florence = (
-                        now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
-                        or (
-                            behavior == "approach"
-                            and lost_for >= TARGET_LOST_GRACE
+                        (
+                            lost_for >= TARGET_LOST_GRACE
                             and not florence_attempted_during_loss
                         )
+                        or now - last_florence_attempt >= FLORENCE_RETRY_INTERVAL
                     )
                     if should_try_florence:
                         candidate = self._find_target(
