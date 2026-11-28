@@ -45,10 +45,14 @@ class MovementTools:
         registry.register(
             name="move_robot",
             description=(
-                "Set robot movement. Linear: -1 to 1, positive forward. "
-                "Angular: -1 to 1, positive left. Optional duration is "
-                "seconds; without it, movement continues until replaced "
-                "by another movement command or stop_robot."
+                "PHYSICAL ACTION TOOL: You MUST call this tool whenever "
+                "the user asks the robot to move, drive, go, travel, turn, "
+                "or rotate. Examples: 'drive forward for 4 seconds', "
+                "'move backward', 'turn left'. Do not merely describe the "
+                "action in text. Linear: -1 to 1, positive forward. "
+                "Angular: -1 to 1, positive left. Set duration in seconds "
+                "when the user specifies a time. Without duration, movement "
+                "continues until replaced by another command or stop_robot."
             ),
             parameters={
                 "type": "object",
