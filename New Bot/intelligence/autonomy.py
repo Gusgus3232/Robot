@@ -199,12 +199,12 @@ class AutonomousTaskRunner:
     def _navigation_request_from_goal(goal):
         text = str(goal).strip().lower()
         patterns = (
-            (r"\b(?:follow|track|stay\\s+with)\\s+(?:the|a|an)\\s+(.+)$", True),
-            (r"\b(?:follow|track|stay\\s+with)\\s+(.+)$", True),
-            (r"\b(?:drive|go|move|navigate|head)\\s+(?:over\\s+)?to\\s+(?:the|a|an)\\s+(.+)$", False),
-            (r"\b(?:drive|go|move|navigate|head)\\s+(?:over\\s+)?to\\s+(.+)$", False),
-            (r"\bapproach\\s+(?:the|a|an)\\s+(.+)$", False),
-            (r"\bapproach\\s+(.+)$", False),
+            (r"\b(?:follow|track|stay\s+with)\s+(?:the|a|an)\s+(.+)$", True),
+            (r"\b(?:follow|track|stay\s+with)\s+(.+)$", True),
+            (r"\b(?:drive|go|move|navigate|head)\s+(?:over\s+)?to\s+(?:the|a|an)\s+(.+)$", False),
+            (r"\b(?:drive|go|move|navigate|head)\s+(?:over\s+)?to\s+(.+)$", False),
+            (r"\bapproach\s+(?:the|a|an)\s+(.+)$", False),
+            (r"\bapproach\s+(.+)$", False),
         )
         for pattern, maintain_target in patterns:
             match = re.search(pattern, text)
