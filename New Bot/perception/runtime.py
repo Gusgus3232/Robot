@@ -39,9 +39,13 @@ class PerceptionRuntime:
         self._inference_lock = threading.Lock()
         self._tracking_lock = threading.Lock()
         self._tracking_last_timestamp = {}
+        self._tracking_loop_last_timestamp = 0.0
+        self._tracking_debug_snapshot_lock = threading.Lock()
+        self._tracking_debug_snapshot = None
         self._stop_event = threading.Event()
         self._capture_thread = None
         self._fast_thread = None
+        self._tracking_thread = None
         self._debug_thread = None
         self._debug_enabled = os.environ.get(
             "ROBOT_SHOW_DETECTION_WINDOW", "1"
@@ -85,6 +89,13 @@ class PerceptionRuntime:
             daemon=True
         )
         self._fast_thread.start()
+
+        self._tracking_thread = threading.Thread(
+            target=self._tracking_loop,
+            name="robot-optical-flow-tracker",
+            daemon=True
+        )
+        self._tracking_thread.start()
 
         if self._debug_enabled:
             self._debug_thread = threading.Thread(
@@ -169,86 +180,172 @@ class PerceptionRuntime:
                 time.sleep(0.1)
 
     def _debug_view_loop(self):
-        """Display detector and optical-flow boxes without blocking perception."""
-        window_name = "Robot Vision - Bounding Boxes"
+        """Show detector and flow boxes on their own exact source frames."""
+        detector_window = "Robot Vision - Detector"
+        flow_window = "Robot Vision - Optical Flow"
         try:
             while not self._stop_event.is_set():
-                snapshot = self.get_fast_snapshot()
-                if snapshot is None:
-                    time.sleep(0.05)
-                    continue
+                detector_snapshot = self.get_fast_snapshot()
+                if detector_snapshot is not None:
+                    display = detector_snapshot["image"]
+                    height, width = display.shape[:2]
 
-                display = snapshot["image"]
-                height, width = display.shape[:2]
+                    for obj in detector_snapshot["objects"]:
+                        box = obj.get("box")
+                        if not box or len(box) != 4:
+                            continue
+                        x1, y1, x2, y2 = [int(value) for value in box]
+                        label = str(obj.get("label", "object"))
+                        confidence = float(obj.get("confidence", 0.0))
+                        track_id = obj.get("id", -1)
+                        color = (0, 220, 0)
+                        cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
+                        caption = f"{label} #{track_id} {confidence:.2f}"
+                        cv2.putText(
+                            display, caption, (x1, max(18, y1 - 7)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
+                            cv2.LINE_AA
+                        )
 
-                for obj in snapshot["objects"]:
-                    box = obj.get("box")
-                    if not box or len(box) != 4:
-                        continue
-                    x1, y1, x2, y2 = [int(value) for value in box]
-                    label = str(obj.get("label", "object"))
-                    confidence = float(obj.get("confidence", 0.0))
-                    track_id = obj.get("id", -1)
-                    color = (0, 220, 0)
-                    cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                    caption = f"{label} #{track_id} {confidence:.2f}"
-                    cv2.putText(
-                        display, caption, (x1, max(18, y1 - 7)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
-                        cv2.LINE_AA
+                    age = max(
+                        0.0,
+                        time.monotonic() - detector_snapshot["timestamp"]
                     )
-
-                # Overlay active optical-flow targets when their coordinates
-                # are recent enough to correspond closely to this frame.
-                with self._tracking_lock:
-                    tracked = [
-                        dict(item)
-                        for item in self._tracked_cache.values()
-                        if isinstance(item, dict)
-                        and item.get("box")
-                        and abs(
-                            float(item.get("_frame_timestamp", 0.0))
-                            - float(snapshot["timestamp"])
-                        ) <= 0.75
-                    ]
-
-                for item in tracked:
-                    x1, y1, x2, y2 = [
-                        int(value) for value in item["box"]
-                    ]
-                    color = (255, 180, 0)
-                    cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                    caption = f"FLOW: {item.get('label', 'target')}"
-                    cv2.putText(
-                        display, caption, (x1, max(18, y1 - 7)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
-                        cv2.LINE_AA
+                    status = (
+                        f"RT-DETR: {len(detector_snapshot['objects'])} objects | "
+                        f"Frame age: {age:.2f}s"
                     )
+                    cv2.rectangle(
+                        display, (0, 0), (width, 30), (25, 25, 25), -1
+                    )
+                    cv2.putText(
+                        display, status, (8, 21),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (0, 255, 255), 1, cv2.LINE_AA
+                    )
+                    cv2.imshow(detector_window, display)
 
-                age = max(0.0, time.monotonic() - snapshot["timestamp"])
-                fps = self._fast_fps or 0.0
-                status = (
-                    f"RT-DETR: {len(snapshot['objects'])} objects | "
-                    f"Inference: {fps:.1f} FPS | Frame age: {age:.2f}s"
-                )
-                cv2.rectangle(display, (0, 0), (width, 30), (25, 25, 25), -1)
-                cv2.putText(
-                    display, status, (8, 21),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55,
-                    (0, 255, 255), 1, cv2.LINE_AA
-                )
-                cv2.imshow(window_name, display)
+                with self._tracking_debug_snapshot_lock:
+                    flow_snapshot = self._tracking_debug_snapshot
+                    if flow_snapshot is not None:
+                        flow_snapshot = {
+                            "image": flow_snapshot["image"].copy(),
+                            "timestamp": flow_snapshot["timestamp"],
+                            "objects": [
+                                dict(item)
+                                for item in flow_snapshot["objects"]
+                            ]
+                        }
+
+                if flow_snapshot is not None:
+                    display = flow_snapshot["image"]
+                    height, width = display.shape[:2]
+                    for item in flow_snapshot["objects"]:
+                        box = item.get("box")
+                        if not box or len(box) != 4:
+                            continue
+                        x1, y1, x2, y2 = [int(value) for value in box]
+                        color = (255, 180, 0)
+                        cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
+                        caption = (
+                            f"FLOW: {item.get('label', 'target')} "
+                            f"[{item.get('source', 'optical_flow')}]"
+                        )
+                        cv2.putText(
+                            display, caption, (x1, max(18, y1 - 7)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2,
+                            cv2.LINE_AA
+                        )
+
+                    age = max(
+                        0.0,
+                        time.monotonic() - flow_snapshot["timestamp"]
+                    )
+                    cv2.rectangle(
+                        display, (0, 0), (width, 30), (25, 25, 25), -1
+                    )
+                    cv2.putText(
+                        display, f"Optical flow frame age: {age:.2f}s",
+                        (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (0, 255, 255), 1, cv2.LINE_AA
+                    )
+                    cv2.imshow(flow_window, display)
+
                 if cv2.waitKey(1) & 0xFF == ord("q"):
-                    print("[Perception] Bounding-box debug window closed by user.")
+                    print(
+                        "[Perception] Bounding-box debug windows closed by user."
+                    )
                     break
                 time.sleep(0.01)
         except Exception as error:
-            print(f"[Perception] Bounding-box debug window unavailable: {error}")
+            print(
+                f"[Perception] Bounding-box debug window unavailable: {error}"
+            )
         finally:
-            try:
-                cv2.destroyWindow(window_name)
-            except Exception:
-                pass
+            for window_name in (detector_window, flow_window):
+                try:
+                    cv2.destroyWindow(window_name)
+                except Exception:
+                    pass
+
+    def _tracking_loop(self):
+        """Advance optical flow once for every newly captured camera frame."""
+        while not self._stop_event.is_set():
+            observation = self.get_observation()
+            if observation is None:
+                time.sleep(0.005)
+                continue
+
+            timestamp = observation["timestamp"]
+            if timestamp <= self._tracking_loop_last_timestamp:
+                time.sleep(0.002)
+                continue
+
+            with self._tracking_lock:
+                object_ids = list(self._tracking_last_timestamp.keys())
+                tracked_items = []
+
+                if object_ids:
+                    updated = self._flow_tracker.update(
+                        observation["image"],
+                        object_ids=object_ids
+                    )
+                    updated_by_id = {
+                        item["id"]: item for item in updated
+                    }
+
+                    for object_id in object_ids:
+                        self._tracking_last_timestamp[object_id] = timestamp
+                        tracked = updated_by_id.get(object_id)
+                        if tracked is None:
+                            self._tracked_cache[object_id] = None
+                            continue
+
+                        previous = self._tracked_cache.get(object_id) or {}
+                        result = {
+                            **previous,
+                            **tracked,
+                            "confidence": previous.get("confidence", 0.0),
+                            "source": tracked.get(
+                                "source", "optical_flow"
+                            ),
+                            "tracking": True,
+                            "_frame_timestamp": timestamp
+                        }
+                        result.pop("_tracking_frame", None)
+                        self._tracked_cache[object_id] = result
+                        tracked_items.append(dict(result))
+
+            self._tracking_loop_last_timestamp = timestamp
+            if object_ids:
+                with self._tracking_debug_snapshot_lock:
+                    self._tracking_debug_snapshot = {
+                        "image": observation["image"],
+                        "timestamp": timestamp,
+                        "objects": tracked_items
+                    }
+
+            time.sleep(0.001)
 
     def get_latest_frame(self):
         with self._frame_lock:
@@ -502,43 +599,12 @@ class PerceptionRuntime:
             return started
 
     def get_tracked_target(self, object_id):
-        """Advance one target tracker at most once per newly captured frame."""
-        observation = self.get_observation()
-        if observation is None:
-            return None
-
+        """Return the latest result produced by the per-frame tracking worker."""
         with self._tracking_lock:
-            last_timestamp = self._tracking_last_timestamp.get(object_id)
-            if last_timestamp is None:
+            tracked = self._tracked_cache.get(object_id)
+            if tracked is None:
                 return None
-
-            if observation["timestamp"] <= last_timestamp:
-                cached = self._tracked_cache.get(object_id)
-                return dict(cached) if cached is not None else None
-
-            updated = self._flow_tracker.update(
-                observation["image"],
-                object_ids=[object_id]
-            )
-            self._tracking_last_timestamp[object_id] = observation["timestamp"]
-
-            if not updated:
-                self._tracked_cache[object_id] = None
-                return None
-
-            tracked = updated[0]
-            previous = self._tracked_cache.get(object_id) or {}
-            result = {
-                **previous,
-                **tracked,
-                "confidence": previous.get("confidence", 0.0),
-                "source": tracked.get("source", "optical_flow"),
-                "tracking": True,
-                "_frame_timestamp": observation["timestamp"]
-            }
-            result.pop("_tracking_frame", None)
-            self._tracked_cache[object_id] = result
-            return dict(result)
+            return dict(tracked)
 
     def stop_tracking(self, object_id):
         with self._tracking_lock:
@@ -640,7 +706,10 @@ class PerceptionRuntime:
         self._stop_event.set()
 
         for thread in (
-            self._capture_thread, self._fast_thread, self._debug_thread
+            self._capture_thread,
+            self._fast_thread,
+            self._tracking_thread,
+            self._debug_thread
         ):
             if thread is not None:
                 thread.join(timeout=5.0)
