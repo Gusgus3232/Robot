@@ -441,6 +441,7 @@ class NavigationController:
         # holding up steering or motor commands.
         semantic_check = None
         next_semantic_check = last_seen + 1.5
+        semantic_expansion = 2.5
         step = 0
 
         self._set_status(
@@ -555,6 +556,7 @@ class NavigationController:
                             target_object = correction
                             tracked = correction
                             tracking = True
+                            semantic_expansion = 2.5
                             last_seen = now
                             print(
                                 "[NAV] Florence semantically re-anchored "
@@ -567,9 +569,13 @@ class NavigationController:
                                 target_id=target_id
                             )
                     else:
+                        # Widen the next semantic search to the full frame.
+                        # This recovers when optical flow has drifted far
+                        # enough that the target is outside the local crop.
+                        semantic_expansion = 8.0
                         print(
                             f"[NAV] Florence check did not find a plausible "
-                            f"match for '{target}'; keeping the current track."
+                            f"match for '{target}'; widening the next check."
                         )
                 except Exception as error:
                     print(
@@ -588,7 +594,8 @@ class NavigationController:
                 try:
                     request = self.perception.request_tracking_correction(
                         target,
-                        tracked.get("box", target_object.get("box"))
+                        tracked.get("box", target_object.get("box")),
+                        expansion=semantic_expansion
                     )
                     if request is not None:
                         semantic_check = request
