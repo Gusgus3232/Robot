@@ -3,7 +3,7 @@
 # Optional visual recognition stack (Florence-2)
 torch
 torchvision
-transformers
+transformers>=4.45,<5
 Pillow
 timm
 einops
