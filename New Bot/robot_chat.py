@@ -71,6 +71,19 @@ def build_robot():
             max_steps=None
         )
 
+        def stop_all_motion():
+            navigation.stop()
+            return movement_tools.stop()
+
+        registry.tools["stop_robot"]["handler"] = stop_all_motion
+
+        registry.register(
+            name="get_navigation_status",
+            description="Get the current autonomous navigation state, target visibility, and last navigation error.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=navigation.get_status
+        )
+
         registry.register(
             name="navigate_to_object",
             description=(
@@ -108,8 +121,8 @@ def build_robot():
         agent = RobotAgent(
             provider=provider,
             tool_registry=registry,
-            max_tool_rounds=4,
-            max_tool_calls=5
+            max_tool_rounds=8,
+            max_tool_calls=12
         )
 
         conversation = RobotConversation(agent)
