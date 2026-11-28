@@ -344,13 +344,12 @@ class PerceptionRuntime:
                         tracked_items.append(dict(result))
 
             self._tracking_loop_last_timestamp = timestamp
-            if object_ids:
-                with self._tracking_debug_snapshot_lock:
-                    self._tracking_debug_snapshot = {
-                        "image": observation["image"],
-                        "timestamp": timestamp,
-                        "objects": tracked_items
-                    }
+            with self._tracking_debug_snapshot_lock:
+                self._tracking_debug_snapshot = {
+                    "image": observation["image"],
+                    "timestamp": timestamp,
+                    "objects": tracked_items
+                }
 
             time.sleep(0.001)
 
@@ -619,6 +618,13 @@ class PerceptionRuntime:
             self._tracked_cache.pop(object_id, None)
             self._tracking_last_timestamp.pop(object_id, None)
 
+        with self._tracking_debug_snapshot_lock:
+            if self._tracking_debug_snapshot is not None:
+                self._tracking_debug_snapshot["objects"] = [
+                    item for item in self._tracking_debug_snapshot["objects"]
+                    if item.get("id") != object_id
+                ]
+
     def _get_florence(self):
         with self._hybrid.florence_lock:
             if self._hybrid.florence_system is None:
@@ -705,8 +711,9 @@ class PerceptionRuntime:
     def stop(self):
         if not self._running and not self._connected:
             self._stop_event.set()
-            if self._debug_thread is not None:
-                self._debug_thread.join(timeout=5.0)
+            for thread in (self._tracking_thread, self._debug_thread):
+                if thread is not None:
+                    thread.join(timeout=5.0)
             self._hybrid.close()
             return
 
