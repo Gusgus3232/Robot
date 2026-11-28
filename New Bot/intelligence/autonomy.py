@@ -576,7 +576,10 @@ class AutonomousTaskRunner:
                         self._status["tool_calls"] += 1
                         self._status["last_tool"] = name
                         self._status["decisions"] += 1
-                        self._status["state"] = "acting" if name == "move_robot" else "observing"
+                        self._status["state"] = (
+                            "acting" if name in ("move_robot", "drive_toward_target")
+                            else "observing"
+                        )
                         self._status["message"] = (
                             f"AI used {name}: "
                             + ("success" if result.get("success") else result.get("error", "failed"))
