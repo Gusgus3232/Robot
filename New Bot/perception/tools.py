@@ -2,7 +2,9 @@ import threading
 
 
 def _visual_metrics(detection, fallback_frame=None):
-    frame = detection.get("_tracking_frame") or fallback_frame
+    frame = detection.get("_tracking_frame")
+    if frame is None:
+        frame = fallback_frame
     if frame is None:
         return {
             "center": None,
