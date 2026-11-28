@@ -58,11 +58,22 @@ class VisualTrackingTools:
 
         detections = self.runtime.find_target(target)
         if not detections:
+            snapshot = self.runtime.get_fast_snapshot()
+            labels = sorted({
+                str(obj.get("label", "object"))
+                for obj in (snapshot["objects"] if snapshot else [])
+            })
             return {
                 "success": False,
                 "visible": False,
                 "target": target,
-                "message": "YOLOE did not detect a matching target in the latest frame.",
+                "available_labels": labels,
+                "message": (
+                    "YOLOE did not detect a matching target in the latest frame. "
+                    "Currently detected labels: "
+                    + (", ".join(labels) if labels else "none")
+                    + ". Try one of these labels or explain that the target is not recognized."
+                ),
             }
 
         selected = max(
@@ -199,9 +210,13 @@ def register_perception_tools(registry, runtime):
                 "instruction": {
                     "type": "string",
                     "description": "The object or visible category to look for."
+                },
+                "target": {
+                    "type": "string",
+                    "description": "Alias for instruction: the object or visible category to look for."
                 }
             },
-            "required": ["instruction"],
+            "required": [],
         },
         handler=runtime.inspect_visual_input,
     )
