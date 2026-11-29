@@ -9,8 +9,8 @@ from robot.core.capabilities import (
     CapabilityAvailability,
     CapabilityDescriptor,
     CapabilityFeedback,
-    CapabilityOutput,
     CapabilityRegistry,
+    SubsystemDescriptor,
 )
 
 from robot.hardware.drive import BleMakeblockDrive
@@ -41,46 +41,17 @@ def get_robot_status():
     }
 
 
-def _register_unavailable_manipulation(capabilities):
-    """Declare the absence of an integrated arm without advertising an ability."""
-    capabilities.register(
-        CapabilityDescriptor(
-            identifier="manipulation.end_effector",
-            name="End-effector actuation interface (not integrated)",
-            kind="actuator",
+def _register_manipulation_subsystem(capabilities):
+    """Record that the active runtime has no integrated arm or gripper."""
+    capabilities.register_subsystem(
+        SubsystemDescriptor(
+            identifier="manipulation",
+            name="Arm and end-effector subsystem",
             domain="manipulation",
             description=(
-                "Unavailable placeholder: the active robot runtime does not "
-                "register an arm, gripper, or end-effector controller. This entry "
-                "records that absence and is not an executable capability."
+                "No arm, gripper, or end-effector controller is registered in "
+                "the active robot runtime. Manipulation actions are unavailable."
             ),
-            inputs=(),
-            outputs=(
-                CapabilityOutput("available", "boolean", "Whether an end-effector controller is registered."),
-                CapabilityOutput("reason", "string", "Why manipulation is unavailable."),
-            ),
-            preconditions=(
-                "A physical arm or gripper and its controller must be integrated into the active runtime.",
-            ),
-            constraints=(
-                "This placeholder must never be dispatched as an action.",
-                "No push, grasp, lift, carry, or object-manipulation operation is currently available.",
-            ),
-            possible_effects=(
-                "No physical manipulation effect is available through the current runtime.",
-            ),
-            feedback=(
-                CapabilityFeedback(
-                    name="runtime_capability_inventory",
-                    description="Presence or absence of a registered end-effector controller.",
-                    evidence_kind="controller_state",
-                    supports=("The active application has no registered end-effector controller.",),
-                    limitations=(
-                        "This does not prove that no disconnected or externally controlled arm hardware exists.",
-                    ),
-                ),
-            ),
-            implementation_ref="unavailable:not_registered",
         ),
         availability=CapabilityAvailability(
             "unavailable",
@@ -128,7 +99,7 @@ def build_robot():
             registry, drive, capability_registry=capabilities
         )
         register_navigation_tools(registry, runtime, movement_tools)
-        _register_unavailable_manipulation(capabilities)
+        _register_manipulation_subsystem(capabilities)
 
         print("Motor controller connected.")
 
