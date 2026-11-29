@@ -10,7 +10,11 @@ TARGET_LOST_GRACE = 1.0
 TARGET_LOSS_MOTION_GRACE = 0.25
 MAX_LINEAR_SPEED = 1.0
 MAX_ANGULAR_SPEED = 0.50
-SEARCH_DURATION = 8.0
+SEARCH_ACTIVE_BUDGET = 14.0
+SEARCH_PULSE_SECONDS = 0.28
+SEARCH_FRAME_WAIT = 2.0
+SEARCH_REVERSE_INTERVAL = 3.5
+SEARCH_MAX_WALL_TIME = 55.0
 STEERING_GAIN = 1.8
 STEERING_SMOOTHING = 0.35
 STEERING_DEADBAND = 0.04
@@ -45,6 +49,13 @@ class NavigationController:
         self._last_command = None
         self._last_command_time = 0.0
         self._steering_angular = 0.0
+        # Remember target bearing relative to the camera and integrate our
+        # own commanded turns. Learn the bearing/turn relationship from
+        # successive observations of the same ByteTrack identity.
+        self._last_seen_bearing = None
+        self._last_seen_track_id = None
+        self._rotation_since_last_seen = 0.0
+        self._bearing_per_rotation_unit = None
         self._status = {
             "active": False,
             "behavior": "idle",
@@ -62,9 +73,53 @@ class NavigationController:
         with self._state_lock:
             return dict(self._status)
 
+    def _accumulate_rotation(self, now=None):
+        """Integrate commanded yaw since the most recent visual observation."""
+        now = time.monotonic() if now is None else now
+        if self._last_command is None:
+            return
+        elapsed = max(0.0, now - self._last_command_time)
+        self._rotation_since_last_seen += self._last_command[1] * elapsed
+        self._last_command_time = now
+
+    def _remember_target(self, target):
+        """Remember the last image bearing and learn how turn commands move it."""
+        center = target.get("center")
+        if not isinstance(center, (list, tuple)) or not center:
+            return
+        try:
+            bearing = max(0.0, min(1.0, float(center[0])))
+        except (TypeError, ValueError):
+            return
+
+        self._accumulate_rotation()
+        track_id = target.get("id")
+        rotation = self._rotation_since_last_seen
+        if (
+            self._last_seen_bearing is not None
+            and track_id is not None
+            and track_id == self._last_seen_track_id
+            and abs(rotation) >= 0.025
+        ):
+            sample = (bearing - self._last_seen_bearing) / rotation
+            # Reject implausible samples: a moving target can otherwise corrupt
+            # the estimate. Smooth accepted measurements over multiple frames.
+            if 0.03 <= abs(sample) <= 3.0:
+                if self._bearing_per_rotation_unit is None:
+                    self._bearing_per_rotation_unit = sample
+                else:
+                    self._bearing_per_rotation_unit = (
+                        0.75 * self._bearing_per_rotation_unit + 0.25 * sample
+                    )
+
+        self._last_seen_bearing = bearing
+        self._last_seen_track_id = track_id
+        self._rotation_since_last_seen = 0.0
+
     def _command_move(self, linear, angular, generation):
         command = (float(linear), float(angular))
         with self._motion_lock:
+            self._accumulate_rotation()
             if self._cancel.is_set() or generation != self._generation:
                 return False
 
@@ -101,6 +156,7 @@ class NavigationController:
         with self._motion_lock:
             if generation is not None and generation != self._generation:
                 return False
+            self._accumulate_rotation()
             if self._last_command is None and not force:
                 return True
             self.movement.stop()
@@ -283,23 +339,52 @@ class NavigationController:
 
         return self._command_move(linear_speed, angular, generation)
 
-    def _search_for_target(self, target, width, height, generation, previous_box=None, previous_id=None):
-        """Rotate in place while checking fresh YOLOE frames for the requested target."""
+    def _search_for_target(
+        self, target, width, height, generation, previous_box=None,
+        previous_id=None, search_budget_seconds=SEARCH_ACTIVE_BUDGET,
+        initial_direction="learned"
+    ):
+        """Run a frame-stepped visual sweep without driving forward."""
         self._set_status(
             state="searching",
-            message=f"Searching in place for {target}."
+            message=f"Scanning for {target}; checking each fresh detector frame."
         )
         self._stop_motion(generation=generation)
+        self._accumulate_rotation()
 
-        direction = 1.0
-        if previous_box is not None:
+        # Predict the last-seen bearing after accounting for our own turn
+        # commands. The bearing/turn scale is learned from image motion while
+        # the same ByteTrack identity is visible; otherwise the last screen
+        # position remains a directional hint, not a heading measurement.
+        last_bearing = self._last_seen_bearing
+        if last_bearing is None and previous_box is not None:
             x1, _, x2, _ = [float(value) for value in previous_box]
-            last_center_x = ((x1 + x2) / 2.0) / max(1, width)
-            direction = 1.0 if last_center_x < 0.5 else -1.0
+            last_bearing = ((x1 + x2) / 2.0) / max(1, width)
+        predicted_bearing = last_bearing
+        if predicted_bearing is not None and self._bearing_per_rotation_unit is not None:
+            predicted_bearing += (
+                self._bearing_per_rotation_unit * self._rotation_since_last_seen
+            )
+            predicted_bearing = max(0.0, min(1.0, predicted_bearing))
 
-        deadline = time.monotonic() + SEARCH_DURATION
+        if initial_direction == "left":
+            direction = 1.0
+        elif initial_direction == "right":
+            direction = -1.0
+        elif predicted_bearing is not None:
+            # Positive angular commands turn toward the left in the steering
+            # convention already used by this controller.
+            direction = 1.0 if predicted_bearing < 0.5 else -1.0
+        else:
+            direction = 1.0
+
+        active_turn = 0.0
+        phase_turn = 0.0
+        started = time.monotonic()
+        last_evaluated_frame = 0.0
         while (
-            time.monotonic() < deadline
+            active_turn < search_budget_seconds
+            and time.monotonic() - started < SEARCH_MAX_WALL_TIME
             and not self._cancel.is_set()
             and generation == self._generation
         ):
@@ -311,7 +396,7 @@ class NavigationController:
                 or frame_age is None
                 or frame_age > 1.5
                 or detection_age is None
-                or detection_age > 1.0
+                or detection_age > 1.5
             ):
                 self._stop_motion(generation=generation)
                 raise RuntimeError(
@@ -319,33 +404,95 @@ class NavigationController:
                     f"(camera={frame_age!r}s, detection={detection_age!r}s)."
                 )
 
-            # A camera rotation invalidates the old screen-space box and track ID.
-            # Search by the requested class across the full frame instead of applying
-            # the local-position gate used for brief, non-rotational dropouts.
-            candidate = self._find_target(target, width, height)
-            if candidate is not None:
-                self._stop_motion(generation=generation)
-                print(
-                    f"[NAV] Search reacquired '{candidate.get('label', target)}' "
-                    f"(track {candidate.get('id')}).",
-                    flush=True
-                )
-                return candidate
+            # Evaluate each detector snapshot once. The old loop repeatedly
+            # queried the same cached frame while YOLOE processed the next one.
+            snapshot = self.perception.get_fast_snapshot()
+            if snapshot is not None and snapshot["timestamp"] > last_evaluated_frame:
+                last_evaluated_frame = snapshot["timestamp"]
+                candidate = self._find_target(target, width, height)
+                if candidate is not None:
+                    self._stop_motion(generation=generation)
+                    self._remember_target(self._normalize_detection(candidate, width, height))
+                    print(
+                        f"[NAV] Search reacquired '{candidate.get('label', target)}' "
+                        f"(track {candidate.get('id')}) after {active_turn:.1f}s of rotation.",
+                        flush=True
+                    )
+                    return candidate
 
+            # Rotate briefly, stop, and let YOLOE analyze a stable frame before
+            # the next pulse. This reduces the chance of sweeping past the target
+            # between sparse inference results.
+            pulse = min(SEARCH_PULSE_SECONDS, search_budget_seconds - active_turn)
+            pulse_started = time.monotonic()
             if not self._command_move(0.0, direction * MAX_ANGULAR_SPEED, generation):
                 return None
-            time.sleep(OBSERVATION_DELAY)
+            while (
+                time.monotonic() - pulse_started < pulse
+                and not self._cancel.is_set()
+                and generation == self._generation
+            ):
+                time.sleep(0.01)
+            pulse_elapsed = min(pulse, max(0.0, time.monotonic() - pulse_started))
+            active_turn += pulse_elapsed
+            phase_turn += pulse_elapsed
+            self._stop_motion(generation=generation)
+
+            # Do not issue another turn until a newer detector frame has arrived.
+            frame_deadline = min(
+                time.monotonic() + SEARCH_FRAME_WAIT,
+                started + SEARCH_MAX_WALL_TIME
+            )
+            while (
+                time.monotonic() < frame_deadline
+                and not self._cancel.is_set()
+                and generation == self._generation
+            ):
+                snapshot = self.perception.get_fast_snapshot()
+                if snapshot is not None and snapshot["timestamp"] > last_evaluated_frame:
+                    last_evaluated_frame = snapshot["timestamp"]
+                    candidate = self._find_target(target, width, height)
+                    if candidate is not None:
+                        self._stop_motion(generation=generation)
+                        self._remember_target(self._normalize_detection(candidate, width, height))
+                        print(
+                            f"[NAV] Search reacquired '{candidate.get('label', target)}' "
+                            f"(track {candidate.get('id')}) after {active_turn:.1f}s of rotation.",
+                            flush=True
+                        )
+                        return candidate
+                    break
+                time.sleep(0.02)
+
+            # Reverse periodically to cover the region from both directions
+            # instead of committing the entire search to one continuous spin.
+            if phase_turn >= SEARCH_REVERSE_INTERVAL:
+                direction *= -1.0
+                phase_turn = 0.0
 
         self._stop_motion(generation=generation)
         return None
 
-    def navigate(self, target, behavior="approach", max_steps=None, stop_area_ratio=None):
+    def navigate(
+        self, target, behavior="approach", max_steps=None, stop_area_ratio=None,
+        search_budget_seconds=SEARCH_ACTIVE_BUDGET,
+        initial_search_direction="learned"
+    ):
         target = str(target).strip()
         behavior = str(behavior).strip().lower()
         if not target:
             return {"success": False, "message": "Navigation target is empty."}
         if behavior not in ("approach", "follow", "search"):
             return {"success": False, "message": "Behavior must be approach, follow, or search."}
+        try:
+            search_budget_seconds = float(search_budget_seconds)
+        except (TypeError, ValueError):
+            return {"success": False, "message": "search_budget_seconds must be between 4 and 30."}
+        if not 4.0 <= search_budget_seconds <= 30.0:
+            return {"success": False, "message": "search_budget_seconds must be between 4 and 30."}
+        initial_search_direction = str(initial_search_direction).strip().lower()
+        if initial_search_direction not in {"learned", "left", "right"}:
+            return {"success": False, "message": "initial_search_direction must be learned, left, or right."}
         if stop_area_ratio is not None:
             try:
                 stop_area_ratio = float(stop_area_ratio)
@@ -364,6 +511,10 @@ class NavigationController:
         self._cancel.clear()
         self._steering_angular = 0.0
         self._follow_holding = False
+        self._last_seen_bearing = None
+        self._last_seen_track_id = None
+        self._rotation_since_last_seen = 0.0
+        self._bearing_per_rotation_unit = None
         self._active.set()
 
         try:
@@ -386,7 +537,10 @@ class NavigationController:
         )
         self._worker = threading.Thread(
             target=self._navigation_worker,
-            args=(target, behavior, max_steps, stop_area_ratio, generation),
+            args=(
+                target, behavior, max_steps, stop_area_ratio,
+                search_budget_seconds, initial_search_direction, generation
+            ),
             name="robot-visual-navigation",
             daemon=True
         )
@@ -398,9 +552,15 @@ class NavigationController:
             "target": target
         }
 
-    def _navigation_worker(self, target, behavior, max_steps, stop_area_ratio, generation):
+    def _navigation_worker(
+        self, target, behavior, max_steps, stop_area_ratio,
+        search_budget_seconds, initial_search_direction, generation
+    ):
         try:
-            self._navigation_loop(target, behavior, max_steps, stop_area_ratio, generation)
+            self._navigation_loop(
+                target, behavior, max_steps, stop_area_ratio,
+                search_budget_seconds, initial_search_direction, generation
+            )
         except Exception as error:
             message = f"{type(error).__name__}: {error}"
             print(f"[NAV] Navigation error: {message}", flush=True)
@@ -434,7 +594,10 @@ class NavigationController:
                 self._set_status(active=False, state=final_state)
                 print(f"[NAV] {behavior.title()} task ended: {final_state}.")
 
-    def _navigation_loop(self, target, behavior, max_steps, stop_area_ratio, generation):
+    def _navigation_loop(
+        self, target, behavior, max_steps, stop_area_ratio,
+        search_budget_seconds, initial_search_direction, generation
+    ):
         if self._cancel.is_set() or generation != self._generation:
             return
 
@@ -472,7 +635,9 @@ class NavigationController:
             return
         if target_object is None:
             target_object = self._search_for_target(
-                target, width, height, generation
+                target, width, height, generation,
+                search_budget_seconds=search_budget_seconds,
+                initial_direction=initial_search_direction
             )
             if self._cancel.is_set() or generation != self._generation:
                 return
@@ -495,6 +660,7 @@ class NavigationController:
             )
             return
 
+        self._remember_target(self._normalize_detection(target_object, width, height))
         last_seen = time.monotonic()
         step = 0
         self._set_status(
@@ -571,6 +737,7 @@ class NavigationController:
                     if self.perception.start_tracking(candidate):
                         target_object = candidate
                         tracked = candidate
+                        self._remember_target(self._normalize_detection(candidate, width, height))
                         last_seen = now
                         self._set_status(
                             state="tracking",
@@ -594,7 +761,9 @@ class NavigationController:
                             height,
                             generation,
                             previous_box=target_object.get("box"),
-                            previous_id=target_object.get("id")
+                            previous_id=target_object.get("id"),
+                            search_budget_seconds=search_budget_seconds,
+                            initial_direction="learned"
                         )
                         if self._cancel.is_set() or generation != self._generation:
                             return
@@ -614,6 +783,7 @@ class NavigationController:
                             return
                         target_object = candidate
                         tracked = candidate
+                        self._remember_target(self._normalize_detection(candidate, width, height))
                         last_seen = time.monotonic()
                         self._set_status(
                             state="tracking",
@@ -632,6 +802,7 @@ class NavigationController:
 
             last_seen = now
             target_object = self._normalize_detection(tracked, width, height)
+            self._remember_target(target_object)
             self._set_status(
                 state="tracking",
                 message=f"Tracking {target_object.get('label', target)} with YOLOE + ByteTrack.",
