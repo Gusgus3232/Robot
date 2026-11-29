@@ -29,26 +29,32 @@ The AI can select among these capabilities:
 - move_robot — issue a short movement pulse through the shared MotionController
 - stop_robot — stop movement
 - get_motor_status — inspect controller state
+- drive_toward_target — closed-loop visual approach or persistent follow
+- search_for_target — bounded in-place visual search; stops when the target is found
 
-The AI decides whether to inspect detections, reacquire a target, turn to
-search, move toward a target, hold position, or stop. There is no separate
-hard-coded follow_object or navigate_to_object behavior in the active tool
-registry.
+The AI decides whether to inspect detections, track, search, approach, follow,
+hold position, or stop. The dedicated search_for_target tool rotates in place
+for up to eight seconds while checking fresh YOLOE detections; it stops as soon
+as the requested target is found and never drives forward while searching.
+The drive_toward_target controller also invokes this bounded search if the
+target is not initially visible or is lost during navigation. After a successful
+standalone search, the AI receives the detection and chooses the next action.
 
 ## YOLOE + ByteTrack perception
 
-YOLOE prompt-free segmentation is the sole object detector. ByteTrack assigns
+Text-prompted YOLOE is the sole object detector. ByteTrack assigns
 and maintains per-object track IDs, and navigation reads the newest detector
 bounding box directly on each control iteration. Optical-flow tracking and
 Florence-2 fallback inference have been removed from the active perception
 pipeline.
 
 If a target drops out, the robot briefly tolerates missed detections, stops
-moving after the short motion grace period, and tries to reacquire the same
-object using its ByteTrack ID or the last bounding-box overlap/position. It
-does not silently switch to a different same-class object when the candidate
-is spatially inconsistent. If YOLOE does not recognize an object, the robot
-reports it as undetected rather than invoking a slower secondary model.
+forward movement, and performs a bounded in-place search for up to eight
+seconds. It tries to reacquire the same object using its ByteTrack ID or the
+last bounding-box overlap/position. It does not silently switch to a different
+same-class object when the candidate is spatially inconsistent. If YOLOE does
+not recognize an object after the search, navigation stops and reports failure
+rather than invoking a slower secondary model.
 
 Visual inspection and tracking report normalized image position and
 apparent_size_ratio (the fraction of the image occupied by the target). This
@@ -58,6 +64,9 @@ depth camera.
 
 ## Movement and safety boundaries
 
+- Visual-navigation steering is now capped at 0.50 angular command (double
+  the previous 0.25 cap). The proportional steering and smoothing behavior
+  remain unchanged.
 - Every autonomous movement command is limited to a pulse of at most 0.40
   seconds. The AI must obtain a fresh visual observation before issuing its
   next movement command.
