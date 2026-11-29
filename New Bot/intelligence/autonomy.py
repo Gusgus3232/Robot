@@ -552,6 +552,15 @@ class AutonomousTaskRunner:
         ]
         schemas = self.registry.get_schemas(available)
         visual_observed = False
+        # Object-interaction verbs require at least one accepted physical
+        # movement command before the planner may report completion.
+        requires_contact_action = bool(re.search(
+            r"\\b(push|nudge|shove|guide|herd|"
+            r"move\\s+(?:the|a|an|that|this)\\s+\\w+|"
+            r"place|position)\\b",
+            goal.lower()
+        ))
+        physical_action_performed = False
         idle_decisions = 0
         consecutive_failures = 0
         last_tool_name = None
@@ -721,6 +730,37 @@ class AutonomousTaskRunner:
                 if not tool_calls:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
+                        if requires_contact_action and not physical_action_performed:
+                            messages.append({
+                                "role": "assistant",
+                                "content": answer,
+                            })
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    "This goal requires physical object interaction, "
+                                    "but no movement command has been accepted. You "
+                                    "cannot claim completion. If the interaction is "
+                                    "safe and supported, choose a cautious physical "
+                                    "action and verify its result. If it is unsupported "
+                                    "or unsafe, return TASK_ABORT with the reason."
+                                ),
+                            })
+                            idle_decisions += 1
+                            if idle_decisions >= 3:
+                                self._stop_if_current(generation)
+                                if generation == self._generation:
+                                    self._set_status(
+                                        state="error",
+                                        message=(
+                                            "AI repeatedly claimed object interaction "
+                                            "complete without any physical action; "
+                                            "robot stopped."
+                                        ),
+                                    )
+                                break
+                            continue
+
                         # A goal cannot be declared complete from an old view.
                         # visual_observed is cleared after every autonomous
                         # movement command and becomes true only after a fresh
@@ -901,6 +941,8 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
                     last_tool_name = name
+                    if name in ("move_robot", "drive_toward_target") and self._tool_succeeded(result):
+                        physical_action_performed = True
                     if name == "drive_toward_target" and self._tool_succeeded(result):
                         navigation_requested = True
                         search_requested = False
