@@ -384,6 +384,44 @@ class AutonomousTaskRunner:
                 visual_observed = True
         return result, visual_observed
 
+    @staticmethod
+    def _initial_visual_query_from_goal(goal):
+        """Extract the manipulated object for a first, targeted visual inspection."""
+        text = str(goal).strip().lower()
+        patterns = (
+            r"\\b(?:push|nudge|shove|guide|herd|roll|bump)\\s+(?:(?:the|a|an|that|this)\\s+)?(.+?)(?=\\s+(?:into|toward|towards|to|through|over|around|away|back|forward)\\b|[.!?,;]|$)",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, text)
+            if match:
+                query = re.sub(r"\\s+", " ", match.group(1)).strip(" .,!?:;")
+                if query:
+                    return query
+        return None
+
+    def _collect_goal_observation(self, goal, generation, visual_observed):
+        """Collect live scene evidence before asking the planner to choose an action."""
+        observations = {}
+        calls = [("describe_scene", {})]
+        target_query = self._initial_visual_query_from_goal(goal)
+        if target_query:
+            calls.append(("inspect_visual_input", {"instruction": target_query}))
+
+        for name, arguments in calls:
+            if name not in self.registry.list_tools():
+                continue
+            result, visual_observed = self._safe_execute(
+                name, arguments, generation, visual_observed
+            )
+            observations[name] = result
+            print(
+                f"[AUTONOMY] Automatic goal observation via {name}: {result}",
+                flush=True,
+            )
+            if self._cancel.is_set() or generation != self._generation:
+                break
+        return observations, visual_observed
+
     def _run(self, goal, generation):
         system_prompt = (
             "You are the real-time autonomous decision-making system of a mobile robot. "
@@ -571,6 +609,7 @@ class AutonomousTaskRunner:
         navigation_requested = False
         search_requested = False
         navigation_fast_path_attempted = False
+        initial_observation_done = False
 
         try:
             print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
@@ -588,6 +627,30 @@ class AutonomousTaskRunner:
                             ),
                         )
                     break
+
+                # Simple one-target navigation performs its own acquisition.
+                # Other goals receive an actual scene observation before the
+                # language model is asked to decide what to do first.
+                if (
+                    not initial_observation_done
+                    and self._navigation_request_from_goal(goal) is None
+                ):
+                    initial_observation_done = True
+                    observations, visual_observed = self._collect_goal_observation(
+                        goal, generation, visual_observed
+                    )
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "LIVE INITIAL OBSERVATION (collected by the runtime before "
+                            "planning): "
+                            + json.dumps(observations, ensure_ascii=False)
+                            + ". Use this evidence to identify the relevant object(s) "
+                            "and choose a concrete next tool. Do not merely announce "
+                            "readiness. Do not assume an object is visible unless the "
+                            "inspection result confirms a detection."
+                        ),
+                    })
 
                 # A plainly stated follow/approach/drive-to target already maps
                 # unambiguously to the closed-loop navigation adapter. Start it now,
@@ -881,9 +944,21 @@ class AutonomousTaskRunner:
                     idle_decisions += 1
                     print(f"[AUTONOMY] Planner returned no tool call (idle {idle_decisions}/3): {answer[:500]!r}", flush=True)
                     messages.append({"role": "assistant", "content": answer})
+                    # A prose-only planner response must not cause an identical
+                    # decision retry with no new evidence. Refresh perception and
+                    # put the result into the planner context before asking again.
+                    refreshed_observations, visual_observed = self._collect_goal_observation(
+                        goal, generation, visual_observed
+                    )
                     follow_up = (
-                        "The goal is still active. Choose a perception or action tool "
-                        "for the next step, or explicitly return TASK_COMPLETE:/TASK_ABORT:."
+                        "The goal is still active, and your previous response did not "
+                        "select a tool. A new live observation has been collected: "
+                        + json.dumps(refreshed_observations, ensure_ascii=False)
+                        + ". Choose one concrete perception or action tool that advances "
+                        "the original user goal now. Do not respond with readiness or "
+                        "planning narration. If the goal cannot safely be attempted, "
+                        "return TASK_ABORT: with the specific reason. Only return "
+                        "TASK_COMPLETE: when the requested outcome is verified."
                     )
                     if fallback_result is not None:
                         follow_up += (
