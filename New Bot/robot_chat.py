@@ -101,6 +101,7 @@ def _register_voice_capability(capabilities, voice_input):
             identifier="audio.speech_input",
             name="External speech input",
             kind="sensor",
+            interaction_mode="event_stream",
             domain="audio",
             description=(
                 "Transcribe spoken input from the configured IP Webcam audio "
