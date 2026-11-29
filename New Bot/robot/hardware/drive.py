@@ -12,6 +12,11 @@ ACK_TIMEOUT_SECONDS = 3.0
 
 
 class DriveInterface(ABC):
+    @property
+    def is_connected(self):
+        """Return transport state without I/O, or None when it is unknown."""
+        return None
+
     @abstractmethod
     async def connect(self):
         raise NotImplementedError
@@ -47,6 +52,10 @@ class BleMakeblockDrive(DriveInterface):
         self._rx_buffer = ""
         self._last_reply = None
         self._last_status = None
+
+    @property
+    def is_connected(self):
+        return bool(self.client and self.client.is_connected)
 
     async def connect(self):
         print("[BLE] Searching for Makeblock robot...")
@@ -226,8 +235,14 @@ class SimulatedDrive(DriveInterface):
     def __init__(self):
         self.linear = 0.0
         self.angular = 0.0
+        self._connected = False
+
+    @property
+    def is_connected(self):
+        return self._connected
 
     async def connect(self):
+        self._connected = True
         print("[SIM] Drive connected")
 
     async def move(self, linear, angular):
@@ -250,4 +265,5 @@ class SimulatedDrive(DriveInterface):
 
     async def disconnect(self):
         await self.stop()
+        self._connected = False
         print("[SIM] Drive disconnected")
