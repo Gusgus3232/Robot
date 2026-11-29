@@ -398,6 +398,7 @@ class RobotAgent:
                 print(f"[Agent] Tool result: {result}")
                 self.messages.append({
                     "role": "tool",
+                    "tool_name": tool_name,
                     "content": json.dumps(result, ensure_ascii=False)
                 })
 
