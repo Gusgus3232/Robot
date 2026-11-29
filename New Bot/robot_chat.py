@@ -61,6 +61,27 @@ def _register_manipulation_subsystem(capabilities):
     )
 
 
+def _register_motion_safety_subsystem(capabilities):
+    """Record that the existing SafetyGuard is not wired into active motion."""
+    capabilities.register_subsystem(
+        SubsystemDescriptor(
+            identifier="motion_safety_guard",
+            name="Central motion safety guard",
+            domain="safety",
+            description=(
+                "A SafetyGuard implementation exists in the repository, but "
+                "the active MovementTools path constructs MotionController "
+                "without attaching it. The active motion path therefore has "
+                "no integrated SafetyGuard instance."
+            ),
+        ),
+        availability=CapabilityAvailability(
+            "unavailable",
+            "Active MovementTools constructs MotionController(drive) without a SafetyGuard.",
+        ),
+    )
+
+
 def _voice_capability_availability(voice_input):
     try:
         status = voice_input.get_status()
@@ -199,6 +220,7 @@ def build_robot():
         )
         register_navigation_tools(registry, runtime, movement_tools)
         _register_manipulation_subsystem(capabilities)
+        _register_motion_safety_subsystem(capabilities)
 
         print("Motor controller connected.")
 
