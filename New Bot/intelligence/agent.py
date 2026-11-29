@@ -215,37 +215,6 @@ class RobotAgent:
                 )
             return self._record_tool_result(user_text, result, message)
 
-        # Any remaining physical goal belongs in the persistent planner.
-        # This is a mode handoff, not a hard-coded behavior: the planner receives
-        # the complete user goal and chooses its own perception/action toolbox.
-        if self.router.is_physical_action_request(user_text):
-            if "start_autonomous_task" in self.tools.list_tools():
-                arguments = {"goal": user_text.strip()}
-                print(f"[Agent] Handing physical goal to AI planner: {arguments}")
-                result = self.tools.execute("start_autonomous_task", arguments)
-                print(f"[Agent] Tool result: {result}")
-                if not self._tool_succeeded(result):
-                    message = "I couldn't start the physical task: " + str(
-                        self._tool_error(result)
-                    )
-                else:
-                    message = (
-                        f"Autonomous task started: {user_text.strip()}. "
-                        "The planner will choose perception and movement tools, "
-                        "reassess the scene between actions, and stop if it cannot "
-                        "proceed safely. Say 'stop' to cancel. Starting is not "
-                        "confirmation that the goal has been achieved."
-                    )
-                return self._record_tool_result(user_text, result, message)
-
-            message = (
-                "I did not execute that physical request. The autonomous task "
-                "planner is unavailable and no suitable action was dispatched."
-            )
-            self.messages.append({"role": "user", "content": user_text})
-            self.messages.append({"role": "assistant", "content": message})
-            return message
-
         # Direct motion commands are parsed and executed without asking the
         # language model to choose motor values or invent duration arguments.
         explicit = self.router.parse_explicit_motion(user_text)
@@ -292,6 +261,37 @@ class RobotAgent:
             return self._record_tool_result(
                 user_text, result, message
             )
+
+        # Any remaining physical goal belongs in the persistent planner.
+        # This is a mode handoff, not a hard-coded behavior: the planner receives
+        # the complete user goal and chooses its own perception/action toolbox.
+        if self.router.is_physical_action_request(user_text):
+            if "start_autonomous_task" in self.tools.list_tools():
+                arguments = {"goal": user_text.strip()}
+                print(f"[Agent] Handing physical goal to AI planner: {arguments}")
+                result = self.tools.execute("start_autonomous_task", arguments)
+                print(f"[Agent] Tool result: {result}")
+                if not self._tool_succeeded(result):
+                    message = "I couldn't start the physical task: " + str(
+                        self._tool_error(result)
+                    )
+                else:
+                    message = (
+                        f"Autonomous task started: {user_text.strip()}. "
+                        "The planner will choose perception and movement tools, "
+                        "reassess the scene between actions, and stop if it cannot "
+                        "proceed safely. Say 'stop' to cancel. Starting is not "
+                        "confirmation that the goal has been achieved."
+                    )
+                return self._record_tool_result(user_text, result, message)
+
+            message = (
+                "I did not execute that physical request. The autonomous task "
+                "planner is unavailable and no suitable action was dispatched."
+            )
+            self.messages.append({"role": "user", "content": user_text})
+            self.messages.append({"role": "assistant", "content": message})
+            return message
 
         user_message = {"role": "user", "content": user_text}
         self.messages.append(user_message)
