@@ -721,6 +721,41 @@ class AutonomousTaskRunner:
                 if not tool_calls:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
+                        # A goal cannot be declared complete from an old view.
+                        # visual_observed is cleared after every autonomous
+                        # movement command and becomes true only after a fresh
+                        # successful perception/tracking tool result.
+                        if not visual_observed:
+                            messages.append({
+                                "role": "assistant",
+                                "content": answer,
+                            })
+                            messages.append({
+                                "role": "user",
+                                "content": (
+                                    "Completion is not verified. You have not "
+                                    "provided a successful fresh visual observation "
+                                    "for the current robot state. Do not claim success. "
+                                    "Use an appropriate perception tool now, evaluate "
+                                    "the actual result, and only then decide whether "
+                                    "the goal is complete or must continue/abort."
+                                ),
+                            })
+                            idle_decisions += 1
+                            if idle_decisions >= 3:
+                                self._stop_if_current(generation)
+                                if generation == self._generation:
+                                    self._set_status(
+                                        state="error",
+                                        message=(
+                                            "AI repeatedly attempted to complete the "
+                                            "goal without fresh visual verification; "
+                                            "robot stopped."
+                                        ),
+                                    )
+                                break
+                            continue
+
                         if navigation_requested:
                             navigation_status = self._navigation_status()
                             navigation_state = (
