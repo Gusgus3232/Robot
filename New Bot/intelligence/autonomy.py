@@ -452,9 +452,9 @@ class AutonomousTaskRunner:
         )
         return (
             base_prompt
-            + "\\n\\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\\n"
+            + "\n\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\n"
             + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
-            + "\\n\\nOnly hardware and capabilities explicitly listed in this "
+            + "\n\nOnly hardware and capabilities explicitly listed in this "
               "inventory are established. Unlisted hardware is unknown/not "
               "registered. Never infer LIDAR, ultrasonic sensors, an IMU, speakers, "
               "LEDs, motor count/layout, or other peripherals. Respect each live "
