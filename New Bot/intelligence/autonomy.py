@@ -526,13 +526,13 @@ class AutonomousTaskRunner:
             "Select tools by matching their documented capabilities to the next required "
             "step. Prefer a capability that performs the required action with its own "
             "closed-loop feedback over a sensing-only capability that merely prepares for "
-            "another decision. In particular, start_object_tracking only observes and does "
-            "not move the robot; when the current scene already identifies a target and "
-            "the next useful step is visual approach or following, use the corresponding "
-            "closed-loop navigation capability rather than spending a decision only to "
-            "start tracking. Use direct movement when it is the appropriate available "
-            "capability. Do not repeatedly call the same observation without a reason or "
-            "repeat a failed action without adapting.\n\n"
+            "another decision. The closed-loop navigation capability owns target acquisition "
+            "and its YOLOE + ByteTrack tracking lifecycle; do not create a separate tracking "
+            "session before using it for an approach or following action. Use "
+            "inspect_visual_input when additional visual evidence is genuinely needed, and "
+            "use direct movement or an ordered movement sequence when those are the "
+            "appropriate available capabilities. Do not repeatedly call the same observation "
+            "without a reason or repeat a failed action without adapting.\n\n"
             "All direct movement commands are constrained by the runtime. Use conservative "
             "commands and rely on tool results. Do not claim that a command acknowledgement "
             "proves physical movement. Do not claim completion until fresh evidence verifies "
@@ -555,9 +555,20 @@ class AutonomousTaskRunner:
             },
         ]
 
+        # Target navigation owns its own YOLOE + ByteTrack lifecycle.
+        # Exposing a separate tracker session here created a dead-end path:
+        # the planner could start observing and wait for another inference
+        # instead of dispatching the navigation capability that already
+        # performs acquisition, tracking, and movement.
+        planner_internal_tools = {
+            "start_object_tracking",
+            "get_object_tracking",
+        }
         available = [
             name for name in self.registry.list_tools()
-            if name not in self.CONTROL_TOOLS and name != "get_camera_status"
+            if name not in self.CONTROL_TOOLS
+            and name not in planner_internal_tools
+            and name != "get_camera_status"
         ]
         schemas = self.registry.get_schemas(available)
         visual_observed = False
