@@ -65,7 +65,7 @@ class RobotAgent:
               "registered. Registered tools may be composed software behaviors; "
               "tool presence alone does not prove additional physical hardware. "
               "Never infer motors, sensors, LIDAR, ultrasonic sensors, IMU, speakers, "
-              "LEDs, or other peripherals. Report each capability's 
+              "LEDs, or other peripherals. Report each capability's "
               "current availability state and reason exactly. Do not claim a camera "
               "is live unless its current availability is available."
         )
