@@ -19,7 +19,10 @@ class ToolRouter:
         # autonomous planner rather than consumed as a one-shot camera query.
         if re.search(
             r"\b(follow|following|track|stay\s+with|go\s+to|drive\s+to|"
-            r"move\s+to|navigate\s+to|head\s+to|approach|reach)\b",
+            r"move\s+to|navigate\s+to|head\s+to|approach|reach|push|nudge|"
+            r"shove|guide|herd|avoid|evade|escape|climb|jump|step\s+over|"
+            r"traverse|cross|run\s+away|stay\s+away|keep\s+away|"
+            r"place|position|align)\b",
             text
         ):
             return None
@@ -59,6 +62,8 @@ class ToolRouter:
     def _normalize_voice_command(user_text):
         """Normalize common Vosk number words and a frequent 'drive' mishearing."""
         text = user_text.lower().strip()
+        # Correct a frequent typed/ASR transposition before direct-motion parsing.
+        text = re.sub(r"\bforweard\b", "forward", text)
 
         # Vosk can transcribe "drive forward" as "try for forward".
         text = re.sub(
