@@ -56,19 +56,24 @@ class AutonomousTaskRunner:
             name="start_autonomous_task",
             description=(
                 "Start a persistent AI-directed physical task. Supply the user's "
-                "goal in natural language. The AI will repeatedly observe the "
-                "camera, select perception/tracking/movement tools, evaluate the "
-                "results, and choose its next action. Use for goals such as "
-                "following a moving target, finding and approaching an object, "
-                "or visually searching an area. This is not a fixed follow or "
-                "approach routine; the AI decides how to use the available tools."
+                "goal in natural language, plus recent conversation context when "
+                "the goal contains references such as 'it', 'that one', or 'there'. "
+                "The AI will repeatedly observe the camera, select perception, tracking, "
+                "navigation, and movement tools, evaluate results, and choose its next "
+                "action. It resolves references using conversation context and current "
+                "sensor evidence; it does not assume old visual observations are still "
+                "current."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "goal": {
                         "type": "string",
-                        "description": "The complete goal and any constraints supplied by the user."
+                        "description": "The user's latest requested outcome, in their own words."
+                    },
+                    "conversation_context": {
+                        "type": "string",
+                        "description": "Recent user/robot conversation needed to resolve references in the goal."
                     }
                 },
                 "required": ["goal"]
@@ -132,7 +137,7 @@ class AutonomousTaskRunner:
             }
             self._worker = threading.Thread(
                 target=self._run,
-                args=(goal, generation),
+                args=(goal, generation, conversation_context),
                 name="robot-autonomous-task",
                 daemon=True,
             )
@@ -404,7 +409,7 @@ class AutonomousTaskRunner:
                 break
         return observations, visual_observed
 
-    def _run(self, goal, generation):
+    def _run(self, goal, generation, conversation_context=""):
         system_prompt = (
             "You are the autonomous action planner for a physical robot. Your job is to "
             "achieve the user's requested outcome by selecting and coordinating the "
@@ -439,12 +444,20 @@ class AutonomousTaskRunner:
         )
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "USER GOAL: " + goal},
+            {
+                "role": "user",
+                "content": (
+                    "RECENT CONVERSATION CONTEXT (use only to resolve references "
+                    "and understand intent; it is not current sensor evidence):\\n"
+                    + (conversation_context or "No prior conversation context supplied.")
+                    + "\\n\\nLATEST USER GOAL: " + goal
+                ),
+            },
         ]
 
         available = [
             name for name in self.registry.list_tools()
-            if name not in self.CONTROL_TOOLS
+            if name not in self.CONTROL_TOOLS and name != "get_camera_status"
         ]
         schemas = self.registry.get_schemas(available)
         visual_observed = False
