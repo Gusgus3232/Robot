@@ -230,13 +230,32 @@ class AutonomousTaskRunner:
         return None
 
     def _request_planner(self, messages, schemas, goal, generation):
-        """Keep visual navigation progressing while a slow local model thinks."""
+        """Run a planner request while reporting progress and preserving navigation."""
         result_queue = queue.Queue(maxsize=1)
+        started_at = time.monotonic()
 
         def request():
+            print(
+                f"[AUTONOMY] Planner request started (generation={generation}, "
+                f"messages={len(messages)}, tools={len(schemas)}).",
+                flush=True,
+            )
             try:
-                result_queue.put((True, self.provider.chat(messages, tools=schemas)))
+                result = self.provider.chat(messages, tools=schemas)
+                elapsed = time.monotonic() - started_at
+                print(
+                    f"[AUTONOMY] Planner request completed in {elapsed:.1f}s "
+                    f"(generation={generation}, tool_calls={len(result.get('tool_calls', []))}).",
+                    flush=True,
+                )
+                result_queue.put((True, result))
             except Exception as error:
+                elapsed = time.monotonic() - started_at
+                print(
+                    f"[AUTONOMY] Planner request failed after {elapsed:.1f}s "
+                    f"(generation={generation}): {type(error).__name__}: {error}",
+                    flush=True,
+                )
                 result_queue.put((False, error))
 
         threading.Thread(
@@ -248,7 +267,7 @@ class AutonomousTaskRunner:
         fallback_request = self._navigation_request_from_goal(goal)
         fallback_result = None
         fallback_attempted = False
-        started_at = time.monotonic()
+        last_heartbeat = started_at
 
         while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
             try:
@@ -257,10 +276,18 @@ class AutonomousTaskRunner:
                     return payload, fallback_result
                 raise payload
             except queue.Empty:
+                elapsed = time.monotonic() - started_at
+                if elapsed - (last_heartbeat - started_at) >= 5.0:
+                    print(
+                        f"[AUTONOMY] Still waiting for planner response "
+                        f"(generation={generation}, elapsed={elapsed:.1f}s).",
+                        flush=True,
+                    )
+                    last_heartbeat = time.monotonic()
                 if (
                     fallback_request is not None
                     and not fallback_attempted
-                    and time.monotonic() - started_at >= self.PLANNER_NAVIGATION_FALLBACK_DELAY
+                    and elapsed >= self.PLANNER_NAVIGATION_FALLBACK_DELAY
                     and "drive_toward_target" in self.registry.list_tools()
                 ):
                     fallback_attempted = True
