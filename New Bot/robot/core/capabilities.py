@@ -55,7 +55,7 @@ class CapabilityInput:
     def __post_init__(self):
         _non_empty_text(self.name, "Input name")
         _non_empty_text(self.description, "Input description")
-        if self.value_type not in _VALUE_TYPES:
+        if not isinstance(self.value_type, str) or self.value_type not in _VALUE_TYPES:
             raise ValueError(
                 f"Unsupported input type {self.value_type!r}; "
                 f"expected one of {sorted(_VALUE_TYPES)}."
@@ -147,7 +147,7 @@ class CapabilityOutput:
     def __post_init__(self):
         _non_empty_text(self.name, "Output name")
         _non_empty_text(self.description, "Output description")
-        if self.value_type not in _VALUE_TYPES:
+        if not isinstance(self.value_type, str) or self.value_type not in _VALUE_TYPES:
             raise ValueError(f"Unsupported output type {self.value_type!r}.")
         if not isinstance(self.nullable, bool):
             raise TypeError("Output nullable flag must be boolean.")
@@ -206,7 +206,7 @@ class CapabilityFeedback:
     def __post_init__(self):
         _non_empty_text(self.name, "Feedback name")
         _non_empty_text(self.description, "Feedback description")
-        if self.evidence_kind not in _EVIDENCE_KINDS:
+        if not isinstance(self.evidence_kind, str) or self.evidence_kind not in _EVIDENCE_KINDS:
             raise ValueError(
                 f"Unsupported evidence kind {self.evidence_kind!r}."
             )
@@ -239,7 +239,7 @@ class CapabilityAvailability:
     reason: Optional[str] = None
 
     def __post_init__(self):
-        if self.state not in {"available", "unavailable", "unknown"}:
+        if not isinstance(self.state, str) or self.state not in {"available", "unavailable", "unknown"}:
             raise ValueError(
                 "Availability state must be available, unavailable, or unknown."
             )
@@ -312,7 +312,7 @@ class CapabilityDescriptor:
                 "identifier, for example 'locomotion.differential_drive'."
             )
         _non_empty_text(self.name, "Capability name")
-        if self.kind not in _CAPABILITY_KINDS:
+        if not isinstance(self.kind, str) or self.kind not in _CAPABILITY_KINDS:
             raise ValueError(
                 f"Unsupported capability kind {self.kind!r}; "
                 f"expected one of {sorted(_CAPABILITY_KINDS)}."
