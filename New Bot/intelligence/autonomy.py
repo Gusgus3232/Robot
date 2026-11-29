@@ -101,8 +101,9 @@ class AutonomousTaskRunner:
         with self._lock:
             return dict(self._status)
 
-    def start(self, goal):
+    def start(self, goal, conversation_context=""):
         goal = str(goal).strip()
+        conversation_context = str(conversation_context or "").strip()
         if not goal:
             return {"success": False, "message": "An autonomous goal is required."}
 
