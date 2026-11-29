@@ -100,10 +100,12 @@ Each capability must be representable with:
 - The existing movement controller operations and navigation algorithms were not intentionally changed.
 - No task-specific goal parser, new navigation shortcut, motor dispatch path, or 200 ms watchdog was added.
 - Automated tests are present but have **not yet been executed** in this environment. Do not treat them as passing.
+- A focused GitHub Actions workflow is defined at `.github/workflows/step1-body-capabilities.yml`; no workflow run is currently recorded for this branch commit.
 - Run from the `New Bot` directory:
   - `python capabilities_test.py`
   - `python body_capability_integration_test.py`
   - `python voice_input_status_test.py`
+  - Or run all three together: `python -m unittest capabilities_test body_capability_integration_test voice_input_status_test`
 
 ## Step 1 acceptance criteria
 
