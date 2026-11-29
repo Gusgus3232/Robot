@@ -33,15 +33,6 @@ VOICE_MODEL_PATH = (
 VOICE_WAKE_PHRASE = "hey robot"
 
 
-def get_robot_status():
-    return {
-        "connected": True,
-        "mode": "hardware",
-        "motion": "managed by motor controller",
-        "battery": "not available"
-    }
-
-
 def _register_manipulation_subsystem(capabilities):
     """Record that the active runtime has no integrated arm or gripper."""
     capabilities.register_subsystem(
@@ -200,17 +191,6 @@ def build_robot():
 
         registry = ToolRegistry()
 
-        registry.register(
-            name="get_robot_status",
-            description="Get the robot's current system status.",
-            parameters={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
-            handler=get_robot_status
-        )
-
         register_perception_tools(registry, runtime, capabilities)
 
         print("\nConnecting to motor controller...")
@@ -222,7 +202,7 @@ def build_robot():
         _register_manipulation_subsystem(capabilities)
         _register_motion_safety_subsystem(capabilities)
 
-        print("Motor controller connected.")
+        print("Motor controller state:", drive.is_connected)
 
         provider = OllamaProvider(model="llama3.1:latest")
         autonomy = AutonomousTaskRunner(
@@ -239,6 +219,19 @@ def build_robot():
         )
         _register_voice_capability(capabilities, voice_input)
 
+        # This tool exposes the same authoritative registry used by the agent's
+        # system context; it is not a second, hand-maintained hardware list.
+        registry.register(
+            name="get_body_inventory",
+            description=(
+                "Return the authoritative runtime body inventory, including "
+                "registered capabilities, their live availability, and explicitly "
+                "unavailable or unverified subsystems. Never infer absent hardware."
+            ),
+            parameters={"type": "object", "properties": {}, "required": []},
+            handler=capabilities.snapshot,
+        )
+
         agent = RobotAgent(
             provider=provider,
             tool_registry=registry,
@@ -251,7 +244,7 @@ def build_robot():
 
         print("\nAutonomous Robot initialized.")
         print("Camera input:", runtime.get_status())
-        print("Motor connection: Online")
+        print("Motor connection:", drive.is_connected)
         print("Registered tools:", registry.list_tools())
         print("Body capability catalog:", capabilities.to_json())
 
