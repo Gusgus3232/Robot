@@ -41,7 +41,8 @@ The representation must describe the robot's actual body and available interface
 Each capability must be representable with:
 
 - [ ] Stable capability identifier and human-readable name.
-- [ ] Capability kind/category (for example: sensing, locomotion, manipulation, communication, or state feedback).
+- [x] Capability kind/category (for example: sensing, locomotion, manipulation, communication, or state feedback).
+- [x] Interaction mode distinguishing a command, a request/response query, and an asynchronous event stream.
 - [ ] What the capability does in physical/observable terms.
 - [ ] Inputs and their types, units, valid ranges, defaults, and required/optional status.
 - [ ] Preconditions and availability requirements.
@@ -79,7 +80,7 @@ Each capability must be representable with:
 ## Implementation tasks
 
 - [x] Inspect and document the actual active runtime wiring and current sensor/actuator interfaces.
-- [x] Define typed capability data structures with validation, typed inputs/outputs, units, bounds, defaults, and optional/null semantics.
+- [x] Define typed capability data structures with validation, typed inputs/outputs, units, bounds, defaults, optional/null semantics, and command/query/event-stream modes.
 - [x] Define a registry/catalog for capability metadata, separate from the existing LLM function/tool registry.
 - [x] Register current visual sensing capabilities from the active perception runtime.
 - [x] Register the differential-drive body primitive from the active movement controller.
