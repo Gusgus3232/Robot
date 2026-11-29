@@ -244,7 +244,7 @@ def _register_visual_capabilities(capability_registry, runtime):
     frame_feedback = CapabilityFeedback(
         name="camera_frame_freshness",
         description="Camera runtime and frame-age metadata.",
-        evidence_kind="sensor_observation",
+        evidence_kind="controller_state",
         supports=("Reports whether the runtime is active and how old the latest frame is.",),
         limitations=(
             "Freshness does not guarantee that the image is correctly exposed, calibrated, or semantically understood.",
