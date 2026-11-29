@@ -555,9 +555,9 @@ class AutonomousTaskRunner:
         # Object-interaction verbs require at least one accepted physical
         # movement command before the planner may report completion.
         requires_contact_action = bool(re.search(
-            r"\\b(push|nudge|shove|guide|herd|"
-            r"move\\s+(?:the|a|an|that|this)\\s+\\w+|"
-            r"place|position)\\b",
+            r"\b(push|nudge|shove|guide|herd|"
+            r"move\s+(?:the|a|an|that|this)\s+\w+|"
+            r"place|position)\b",
             goal.lower()
         ))
         physical_action_performed = False
