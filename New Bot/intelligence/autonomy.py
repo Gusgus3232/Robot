@@ -125,7 +125,7 @@ class AutonomousTaskRunner:
                 "active": True,
                 "state": "starting",
                 "goal": goal,
-                "message": "AI task planner starting.",
+                "message": "Autonomous task starting.",
                 "decisions": 0,
                 "tool_calls": 0,
                 "last_tool": None,
@@ -198,6 +198,10 @@ class AutonomousTaskRunner:
     @staticmethod
     def _navigation_request_from_goal(goal):
         text = str(goal).strip().lower()
+        # Compound constraints need the full planner; only fast-path a single,
+        # unambiguous target-navigation intent.
+        if re.search(r"\b(and|but|while|without|then|after|before)\b", text):
+            return None
         patterns = (
             (r"\b(?:follow|track|stay\s+with)\s+(?:the|a|an)\s+(.+)$", True),
             (r"\b(?:follow|track|stay\s+with)\s+(.+)$", True),
