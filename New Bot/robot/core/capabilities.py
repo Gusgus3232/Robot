@@ -96,6 +96,62 @@ class CapabilityInput:
         return result
 
 
+
+@dataclass(frozen=True)
+class CapabilityOutput:
+    """One typed value returned by a capability."""
+
+    name: str
+    value_type: str
+    description: str
+    unit: Optional[str] = None
+    nullable: bool = False
+    item_type: Optional[str] = None
+    properties: tuple = ()
+
+    def __post_init__(self):
+        _non_empty_text(self.name, "Output name")
+        _non_empty_text(self.description, "Output description")
+        if self.value_type not in _VALUE_TYPES:
+            raise ValueError(f"Unsupported output type {self.value_type!r}.")
+        if not isinstance(self.nullable, bool):
+            raise TypeError("Output nullable flag must be boolean.")
+        if self.unit is not None:
+            _non_empty_text(self.unit, "Output unit")
+        if not isinstance(self.properties, tuple):
+            raise TypeError("Output properties must be a tuple.")
+        if any(not isinstance(item, CapabilityOutput) for item in self.properties):
+            raise TypeError("Nested output properties must be CapabilityOutput instances.")
+        if self.value_type == "array":
+            if self.item_type not in _VALUE_TYPES:
+                raise ValueError("Array outputs must declare a supported item_type.")
+            if self.item_type == "object" and not self.properties:
+                raise ValueError("Object arrays must describe their item properties.")
+            if self.item_type != "object" and self.properties:
+                raise ValueError("Only object arrays may declare item properties.")
+        elif self.item_type is not None:
+            raise ValueError("Only array outputs may declare item_type.")
+        if self.value_type == "object" and not self.properties:
+            raise ValueError("Object outputs must describe their properties.")
+        if self.value_type not in {"object", "array"} and self.properties:
+            raise ValueError("Only object outputs may declare properties.")
+
+    def to_dict(self):
+        result = {
+            "name": self.name,
+            "type": self.value_type,
+            "description": self.description,
+            "nullable": self.nullable,
+        }
+        if self.unit is not None:
+            result["unit"] = self.unit
+        if self.item_type is not None:
+            result["item_type"] = self.item_type
+        if self.properties:
+            result["properties"] = [item.to_dict() for item in self.properties]
+        return result
+
+
 @dataclass(frozen=True)
 class CapabilityFeedback:
     """A feedback channel and the exact evidentiary meaning of its result."""
@@ -168,6 +224,7 @@ class CapabilityDescriptor:
     domain: str
     description: str
     inputs: tuple
+    outputs: tuple
     preconditions: tuple
     constraints: tuple
     possible_effects: tuple
@@ -194,6 +251,7 @@ class CapabilityDescriptor:
 
         for field_name, values in (
             ("inputs", self.inputs),
+            ("outputs", self.outputs),
             ("preconditions", self.preconditions),
             ("constraints", self.constraints),
             ("possible effects", self.possible_effects),
@@ -204,6 +262,11 @@ class CapabilityDescriptor:
 
         if any(not isinstance(item, CapabilityInput) for item in self.inputs):
             raise TypeError("Capability inputs must be CapabilityInput instances.")
+        if any(not isinstance(item, CapabilityOutput) for item in self.outputs):
+            raise TypeError("Capability outputs must be CapabilityOutput instances.")
+        output_names = [item.name for item in self.outputs]
+        if len(output_names) != len(set(output_names)):
+            raise ValueError("Capability output names must be unique.")
         input_names = [item.name for item in self.inputs]
         if len(input_names) != len(set(input_names)):
             raise ValueError("Capability input names must be unique.")
@@ -211,6 +274,8 @@ class CapabilityDescriptor:
             raise TypeError(
                 "Capability feedback must be CapabilityFeedback instances."
             )
+        if not self.outputs:
+            raise ValueError("Capabilities must document their output schema.")
         if not self.preconditions or not self.constraints or not self.possible_effects:
             raise ValueError(
                 "Capabilities must document preconditions, constraints, "
@@ -235,6 +300,7 @@ class CapabilityDescriptor:
             "domain": self.domain,
             "description": self.description,
             "inputs": [item.to_dict() for item in self.inputs],
+            "outputs": [item.to_dict() for item in self.outputs],
             "preconditions": list(self.preconditions),
             "constraints": list(self.constraints),
             "possible_effects": list(self.possible_effects),
