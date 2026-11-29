@@ -459,7 +459,7 @@ class AutonomousTaskRunner:
               "registered. Registered tools may be composed software behaviors; "
               "tool presence alone does not prove additional physical hardware. "
               "Never infer LIDAR, ultrasonic sensors, an IMU, speakers, LEDs, motor "
-              "count/layout, or other peripherals. Respect each live 
+              "count/layout, or other peripherals. Respect each live "
               "availability state and reason. Do not use unavailable or unknown "
               "capabilities as though they were available."
         )
