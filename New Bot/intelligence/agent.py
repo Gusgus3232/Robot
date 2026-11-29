@@ -116,7 +116,12 @@ class RobotAgent:
                     if count == 1:
                         descriptions.append(f"a {label}")
                     else:
-                        plural = label if label.endswith("s") else label + "s"
+                        if label.endswith(("s", "x", "z", "ch", "sh")):
+                            plural = label + "es"
+                        elif label.endswith("y") and len(label) > 1 and label[-2].lower() not in "aeiou":
+                            plural = label[:-1] + "ies"
+                        else:
+                            plural = label + "s"
                         descriptions.append(f"{count} {plural}")
                 if len(descriptions) == 1:
                     return f"I can see {descriptions[0]}."
