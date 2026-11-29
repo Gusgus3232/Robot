@@ -76,6 +76,20 @@ class HardwareTruthTests(unittest.TestCase):
             provider.messages[0]["content"],
         )
 
+    def test_autonomous_planner_exposes_only_core_observe_act_tools(self):
+        runner = AutonomousTaskRunner(object(), ToolRegistry(), object())
+        self.assertEqual(
+            runner.PLANNER_TOOLS,
+            {
+                "describe_scene",
+                "inspect_visual_input",
+                "move_robot",
+                "stop_robot",
+                "drive_toward_target",
+            },
+        )
+        self.assertEqual(runner.MAX_TOOL_CALLS_PER_DECISION, 1)
+
     def test_camera_read_failure_is_explicit_and_counted(self):
         capture = FakeCapture(reads=[(False, None)])
         with patch("perception.camera.cv2.VideoCapture", return_value=capture):
