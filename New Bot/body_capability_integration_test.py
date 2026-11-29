@@ -62,6 +62,17 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
                 "unavailable", "No arm controller is registered."
             ),
         )
+        self.capabilities.register_subsystem(
+            SubsystemDescriptor(
+                identifier="motion_safety_guard",
+                name="Central motion safety guard",
+                domain="safety",
+                description="No SafetyGuard is attached to the active motion controller.",
+            ),
+            availability=CapabilityAvailability(
+                "unavailable", "The active MotionController has no SafetyGuard attached."
+            ),
+        )
 
     def tearDown(self):
         if self.movement is not None:
@@ -98,6 +109,8 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         subsystems = self.capabilities.snapshot()["subsystems"]
         manipulation = next(item for item in subsystems if item["id"] == "manipulation")
         self.assertEqual(manipulation["availability"]["state"], "unavailable")
+        safety = next(item for item in subsystems if item["id"] == "motion_safety_guard")
+        self.assertEqual(safety["availability"]["state"], "unavailable")
 
     def test_agent_exposes_current_body_catalog_without_tool_dispatch(self):
         agent = RobotAgent(
