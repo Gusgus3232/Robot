@@ -660,12 +660,17 @@ class AutonomousTaskRunner:
                         # goals can continue with their next required action.
                         navigation_requested = False
                         search_requested = False
+                        refreshed_observations, visual_observed = self._collect_goal_observation(
+                            goal, generation, False
+                        )
                         messages.append({
                             "role": "user",
                             "content": (
                                 "The visual-navigation subtask has reached its terminal "
                                 "approach state. The robot is stopped. Result: "
                                 + json.dumps(navigation_status, ensure_ascii=False)
+                                + ". Fresh post-navigation observation: "
+                                + json.dumps(refreshed_observations, ensure_ascii=False)
                                 + ". This does not by itself complete the original user "
                                 "goal. Re-evaluate the original goal and choose the next "
                                 "appropriate available capability. Obtain a fresh visual "
@@ -949,6 +954,9 @@ class AutonomousTaskRunner:
                     if name == "drive_toward_target" and self._tool_succeeded(result):
                         navigation_requested = True
                         search_requested = False
+                        # Navigation may move continuously after its start result;
+                        # the pre-navigation observation is no longer current.
+                        visual_observed = False
                     elif name == "search_for_target" and self._tool_succeeded(result):
                         navigation_requested = True
                         search_requested = True
