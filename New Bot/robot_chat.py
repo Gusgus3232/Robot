@@ -9,6 +9,7 @@ from robot.core.capabilities import (
     CapabilityAvailability,
     CapabilityDescriptor,
     CapabilityFeedback,
+    CapabilityOutput,
     CapabilityRegistry,
 )
 
@@ -54,6 +55,10 @@ def _register_unavailable_manipulation(capabilities):
                 "records that absence and is not an executable capability."
             ),
             inputs=(),
+            outputs=(
+                CapabilityOutput("available", "boolean", "Whether an end-effector controller is registered."),
+                CapabilityOutput("reason", "string", "Why manipulation is unavailable."),
+            ),
             preconditions=(
                 "A physical arm or gripper and its controller must be integrated into the active runtime.",
             ),
