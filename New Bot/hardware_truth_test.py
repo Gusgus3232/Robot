@@ -41,6 +41,30 @@ class HardwareTruthTests(unittest.TestCase):
         self.assertIn("Unlisted hardware is unknown/not registered", prompt)
         self.assertNotIn("The robot has physical motors and a live camera", prompt)
 
+    def test_router_no_tool_decision_does_not_remove_inventory_context(self):
+        class Provider:
+            def __init__(self):
+                self.messages = None
+
+            def chat(self, messages, tools=None):
+                self.messages = messages
+                return {"content": "Unregistered hardware is unknown.", "tool_calls": []}
+
+        provider = Provider()
+        agent = RobotAgent(provider, ToolRegistry(), body_capabilities=CapabilityRegistry())
+        agent.router.route = lambda *args, **kwargs: []
+        answer = agent.run("What hardware do you have?")
+        self.assertIn("unknown", answer.lower())
+        self.assertIsNotNone(provider.messages)
+        self.assertIn(
+            "AUTHORITATIVE LIVE BODY INVENTORY",
+            provider.messages[0]["content"],
+        )
+        self.assertIn(
+            "Unlisted hardware is unknown/not registered",
+            provider.messages[0]["content"],
+        )
+
     def test_camera_read_failure_is_explicit_and_counted(self):
         capture = FakeCapture(reads=[(False, None)])
         with patch("perception.camera.cv2.VideoCapture", return_value=capture):
