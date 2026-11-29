@@ -493,6 +493,7 @@ class AutonomousTaskRunner:
         last_tool_name = None
         navigation_requested = False
         search_requested = False
+        navigation_fast_path_attempted = False
 
         try:
             print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
@@ -510,6 +511,42 @@ class AutonomousTaskRunner:
                             ),
                         )
                     break
+
+                # A plainly stated follow/approach/drive-to target already maps
+                # unambiguously to the closed-loop navigation adapter. Start it now,
+                # without waiting for an LLM planner round-trip. Ambiguous or compound
+                # goals still go through the full AI planner below.
+                if not navigation_fast_path_attempted:
+                    navigation_fast_path_attempted = True
+                    direct_navigation = self._navigation_request_from_goal(goal)
+                    if (
+                        direct_navigation is not None
+                        and "drive_toward_target" in self.registry.list_tools()
+                    ):
+                        print(
+                            "[AUTONOMY] Fast-pathing explicit target navigation "
+                            f"without an initial planner request: {direct_navigation}",
+                            flush=True,
+                        )
+                        fast_result = self.registry.execute(
+                            "drive_toward_target", direct_navigation
+                        )
+                        if self._tool_succeeded(fast_result):
+                            navigation_requested = True
+                            self._set_status(
+                                state="acting",
+                                message=(
+                                    "Starting visual navigation immediately; the "
+                                    "planner is not on the motor-command critical path."
+                                ),
+                                last_tool="drive_toward_target",
+                            )
+                        else:
+                            print(
+                                "[AUTONOMY] Direct navigation fast path could not start; "
+                                f"falling back to AI planning: {fast_result}",
+                                flush=True,
+                            )
 
                 # Once the closed-loop navigation adapter has accepted a goal,
                 # let it own continuous steering. Do not ask the language model to
