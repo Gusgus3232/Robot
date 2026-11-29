@@ -102,7 +102,9 @@ Changes made on `step1-hardware-truth`:
 
 - [x] Removed `get_robot_status()` and its tool registration; it returned a fixed `connected: True`.
 - [x] Removed startup log messages that declared the motor controller online without checking the live interface.
-- [x] The agent refreshes the live capability catalog in its system context on every conversation turn. It is explicitly instructed that unregistered hardware is unknown and must not be inferred.
+- [x] The conversation agent refreshes the live capability catalog in its system context on every turn.
+- [x] The autonomous task planner receives the same live catalog and refreshes it before every planner decision.
+- [x] Both reasoning paths distinguish composed software tools from physical hardware; a registered navigation tool does not imply a new sensor or actuator.
 - [x] Added `get_body_inventory`, backed by the same `CapabilityRegistry` rather than a second manually maintained inventory.
 - [x] Camera reads now use bounded FFmpeg open/read timeouts where supported, count failed reads, and trigger reconnect attempts with exponential backoff.
 - [x] Camera `connected` now requires both an open transport and a fresh frame; transport state and frame freshness are reported separately.
@@ -111,6 +113,7 @@ Changes made on `step1-hardware-truth`:
 - [x] Retired `New Bot/main.py`, the separate direct-drive runtime that bypassed the active `MotionController` ownership path.
 - [x] Retired `New Bot/direct_motor_test.py`, which issued full-output movement commands outside the shared controller.
 - [x] Retired `New Bot/agent_test.py`, whose simulated `get_robot_status` tool was another source of stale status semantics.
+- [x] Retired `New Bot/tool_registry_test.py`, which registered another simulated `get_robot_status` tool.
 - [x] Removed the tracked `New Bot/.venv` tree (967 files) and added a root `.gitignore` for local environments and generated Python artifacts.
 - [x] Added hardware-truth and camera transport regression tests.
 
@@ -130,8 +133,8 @@ No physical robot behavior has been verified by these code changes or software-o
 ## Current verification record
 
 - Historical baseline: the earlier implementation passed 32 software tests, but those tests did not exercise the normal conversational hardware-question path. That result is not sufficient for Step 1 acceptance.
-- Hardware-truth branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46320900406 — successful on code commit `32f0bc009c8dd5701b00db08d898e63951d93a74`, including the added hardware-truth tests.
-- A further cleanup removed the legacy entry point, unsafe direct motor test, simulated status test, and tracked virtual environment. The latest camera-backend compatibility change is awaiting its own CI run.
+- Hardware-truth branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46321186874 — successful on commit `2bd92505bde225caf9f1c1f9b62a98bc833282a5`, including the added conversation and autonomous-planner inventory-context tests.
+- A further cleanup removed the legacy entry point, unsafe direct motor test, simulated status examples, and tracked virtual environment. The latest planner-prompt clarification is awaiting its own CI run.
 - Added `New Bot/hardware_truth_test.py`; CI installs `bleak`, `numpy`, and `opencv-python-headless` and runs it with the existing Step 1 suites.
 - Physical camera recovery, BLE transitions, and natural-language hardware grounding have not yet been tested on the user's robot.
 - The capability registry remains metadata-only; it does not independently detect arbitrary attached hardware. Hardware must be explicitly registered from a real runtime interface, otherwise it remains unknown.
