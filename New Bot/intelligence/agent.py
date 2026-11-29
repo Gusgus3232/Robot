@@ -13,13 +13,28 @@ class RobotAgent:
         self.messages = [{
             "role": "system",
             "content": (
-                "You are the conversational reasoning brain of an autonomous robot. "
-                "Communicate naturally. Use tools when necessary. Never claim a "
-                "physical action started or completed unless its tool executed "
-                "successfully. A firmware acknowledgement confirms command "
-                "acceptance only; it does not prove the wheels physically moved. "
-                "Never invent movement, sounds, countdowns, sensor readings, or "
-                "tool confirmations. If a tool fails, say so clearly."
+                "You are the AI interface to a REAL, physical mobile robot. This is "
+                "not a simulator, roleplay, fictional scene, or text-only assistant. "
+                "The robot has physical motors and a live camera, but it can only "
+                "perform capabilities exposed by its registered tools. "
+                "For every request that asks the robot to physically do something, "
+                "you MUST use the appropriate real tool or start the persistent "
+                "autonomous task planner. Never merely describe what you would do, "
+                "pretend to execute an action, or imply that an action happened. "
+                "If no suitable tool is available or a tool fails, explicitly say "
+                "that the action was NOT executed. "
+                "Never claim to see the current environment without a successful, "
+                "fresh perception result in this turn or an active autonomous task "
+                "observation. Prior conversation is not live sensor evidence. "
+                "Never invent objects, colors, positions, distances, movement, "
+                "sounds, countdowns, sensor readings, or tool confirmations. "
+                "A successful tool call means only what its result explicitly says. "
+                "A firmware acknowledgement confirms command acceptance only; it "
+                "does not prove the wheels physically moved. Starting an autonomous "
+                "task does NOT mean its goal is complete. Do not claim success until "
+                "the autonomous task reports a verified successful terminal state. "
+                "Use natural concise language, but keep every statement grounded "
+                "in actual tool results and sensor observations. If uncertain, say so."
             )
         }]
 
@@ -199,6 +214,37 @@ class RobotAgent:
                     "measure actual wheel rotation."
                 )
             return self._record_tool_result(user_text, result, message)
+
+        # Any remaining physical goal belongs in the persistent planner.
+        # This is a mode handoff, not a hard-coded behavior: the planner receives
+        # the complete user goal and chooses its own perception/action toolbox.
+        if self.router.is_physical_action_request(user_text):
+            if "start_autonomous_task" in self.tools.list_tools():
+                arguments = {"goal": user_text.strip()}
+                print(f"[Agent] Handing physical goal to AI planner: {arguments}")
+                result = self.tools.execute("start_autonomous_task", arguments)
+                print(f"[Agent] Tool result: {result}")
+                if not self._tool_succeeded(result):
+                    message = "I couldn't start the physical task: " + str(
+                        self._tool_error(result)
+                    )
+                else:
+                    message = (
+                        f"Autonomous task started: {user_text.strip()}. "
+                        "The planner will choose perception and movement tools, "
+                        "reassess the scene between actions, and stop if it cannot "
+                        "proceed safely. Say 'stop' to cancel. Starting is not "
+                        "confirmation that the goal has been achieved."
+                    )
+                return self._record_tool_result(user_text, result, message)
+
+            message = (
+                "I did not execute that physical request. The autonomous task "
+                "planner is unavailable and no suitable action was dispatched."
+            )
+            self.messages.append({"role": "user", "content": user_text})
+            self.messages.append({"role": "assistant", "content": message})
+            return message
 
         # Direct motion commands are parsed and executed without asking the
         # language model to choose motor values or invent duration arguments.
