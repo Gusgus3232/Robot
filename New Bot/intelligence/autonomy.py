@@ -945,7 +945,14 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
                     last_tool_name = name
-                    if name in ("move_robot", "drive_toward_target") and self._tool_succeeded(result):
+                    if (
+                        name == "move_robot"
+                        and self._tool_succeeded(result)
+                        and abs(float(arguments.get("linear", 0.0))) > 0.05
+                    ):
+                        # A non-zero linear pulse is required for a push/placement
+                        # attempt; merely turning or starting visual navigation
+                        # does not count as having physically interacted.
                         physical_action_performed = True
                     if name == "drive_toward_target" and self._tool_succeeded(result):
                         navigation_requested = True
