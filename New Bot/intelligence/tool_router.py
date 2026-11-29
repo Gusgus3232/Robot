@@ -225,7 +225,8 @@ class ToolRouter:
             return None
         if re.search(
             r"\b(?:don't|do not|never)\b.{0,32}"
-            r"\b(?:follow|track|push|move|drive|approach|climb|jump)\b",
+            r"\b(?:follow|track|push|nudge|shove|move|drive|approach|climb|"
+            r"jump|avoid|evade|escape|place|put|bring|carry|grab|lift)\b",
             text
         ):
             return None
@@ -255,6 +256,13 @@ class ToolRouter:
         text = ToolRouter._normalize_voice_command(user_text)
         if not text or re.match(
             r"^(what|why|how|when|where|explain|describe|tell\s+me)\b",
+            text
+        ):
+            return False
+        if re.search(
+            r"\b(?:don't|do not|never)\b.{0,32}"
+            r"\b(?:follow|track|push|nudge|shove|move|drive|approach|"
+            r"climb|jump|avoid|evade|escape|place|put|bring|carry|grab|lift)\b",
             text
         ):
             return False
