@@ -131,6 +131,17 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
             "unavailable",
         )
 
+    def test_catalog_availability_does_not_issue_drive_status_io(self):
+        async def forbidden_status():
+            raise AssertionError("Capability availability must not query firmware status.")
+
+        self.drive.get_status = forbidden_status
+        catalog = self._by_id()
+        self.assertEqual(
+            catalog["locomotion.differential_drive"]["availability"]["state"],
+            "available",
+        )
+
     def test_unknown_drive_connection_state_is_not_marked_available(self):
         self.drive._connected = None
         catalog = self._by_id()
