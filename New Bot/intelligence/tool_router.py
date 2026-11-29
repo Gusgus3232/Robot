@@ -238,7 +238,7 @@ class ToolRouter:
             r"\b(?:approach|reach|push|nudge|shove|guide|herd|clear|sweep|"
             r"avoid|evade|escape|climb|jump|traverse|cross|search\s+for|"
             r"look\s+for|find|locate|bring|place|position|align)\b",
-            r"\b(?:run|move|stay|keep)\s+away\s+from\b",
+            r"\b(?:run|move|stay|keep|get)\s+away\s+from\b",
             r"\b(?:get|climb|step|jump)\s+(?:up\s+and\s+)?"
             r"(?:over|across|through)\b",
             r"\bmove\s+(?:the|a|an|that|this|my|our|your)\s+"
@@ -260,7 +260,7 @@ class ToolRouter:
         return bool(re.search(
             r"\b(?:drive|move|turn|spin|rotate|reverse|back\s+up|"
             r"follow|track|approach|reach|push|nudge|shove|guide|herd|"
-            r"avoid|evade|escape|run\s+away|stay\s+away|keep\s+away|"
+            r"avoid|evade|escape|run\s+away|get\s+away|stay\s+away|keep\s+away|"
             r"climb|jump|step\s+over|traverse|cross|search\s+for|"
             r"look\s+for|find|locate|bring|place|position|align|"
             r"pick\s+up|grab|lift|grasp)\b",
