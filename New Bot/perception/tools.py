@@ -256,6 +256,7 @@ def _register_visual_capabilities(capability_registry, runtime):
             identifier="vision.query_objects",
             name="Query visible objects",
             kind="sensor",
+            interaction_mode="query",
             domain="vision",
             description=(
                 "Use the active camera and YOLOE detector to find objects matching "
