@@ -6,6 +6,7 @@ from robot.core.capabilities import (
     CapabilityDescriptor,
     CapabilityFeedback,
     CapabilityInput,
+    CapabilityOutput,
 )
 from robot.core.motion import MotionController
 
@@ -95,6 +96,15 @@ class MovementTools:
                         exclusive_minimum=True,
                     ),
                 ),
+                outputs=(
+                    CapabilityOutput("success", "boolean", "Whether the movement wrapper completed without raising an error."),
+                    CapabilityOutput("linear", "number", "Accepted normalized linear command.", unit="normalized_command"),
+                    CapabilityOutput("angular", "number", "Accepted normalized angular command.", unit="normalized_command"),
+                    CapabilityOutput("duration", "number", "Requested timed duration; null for continuous motion.", unit="seconds", nullable=True),
+                    CapabilityOutput("state", "string", "MotionController state after command dispatch."),
+                    CapabilityOutput("command_acknowledged", "boolean", "Whether the firmware acknowledged the command."),
+                    CapabilityOutput("status", "string", "Human-readable acknowledgement and feedback limitation."),
+                ),
                 preconditions=(
                     "The shared MotionController is initialized and its drive interface is connected.",
                 ),
@@ -149,6 +159,11 @@ class MovementTools:
                     "and cancel its active timed command or movement sequence."
                 ),
                 inputs=(),
+                outputs=(
+                    CapabilityOutput("success", "boolean", "Whether the stop wrapper completed without raising an error."),
+                    CapabilityOutput("state", "string", "MotionController state after the stop request."),
+                    CapabilityOutput("command_acknowledged", "boolean", "Whether firmware acknowledged the stop request."),
+                ),
                 preconditions=(
                     "The shared MotionController is initialized and the drive interface is connected.",
                 ),
@@ -187,6 +202,25 @@ class MovementTools:
                     "firmware-reported commanded motor outputs."
                 ),
                 inputs=(),
+                outputs=(
+                    CapabilityOutput("state", "string", "Motion task state."),
+                    CapabilityOutput("mode", "string", "Motion task mode."),
+                    CapabilityOutput("linear", "number", "Controller-held normalized linear command.", unit="normalized_command"),
+                    CapabilityOutput("angular", "number", "Controller-held normalized angular command.", unit="normalized_command"),
+                    CapabilityOutput("sequence_id", "string", "Active or most recent sequence identifier.", nullable=True),
+                    CapabilityOutput("current_step", "integer", "Current movement sequence step index."),
+                    CapabilityOutput("total_steps", "integer", "Total movement sequence steps."),
+                    CapabilityOutput("last_error", "string", "Most recent controller error, if any.", nullable=True),
+                    CapabilityOutput(
+                        "hardware", "object", "Firmware-reported drive connection and commanded output status.",
+                        properties=(
+                            CapabilityOutput("connected", "boolean", "Whether the drive reports a live BLE connection."),
+                            CapabilityOutput("left_output", "integer", "Firmware-commanded left motor output.", nullable=True),
+                            CapabilityOutput("right_output", "integer", "Firmware-commanded right motor output.", nullable=True),
+                            CapabilityOutput("feedback_type", "string", "Evidence type reported by the drive interface."),
+                        ),
+                    ),
+                ),
                 preconditions=(
                     "The shared MotionController has been initialized.",
                 ),
