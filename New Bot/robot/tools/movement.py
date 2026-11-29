@@ -1,65 +1,319 @@
 import asyncio
 import threading
 
-MAX_DURATION = 10.0
-
-# Manual commands take ownership from autonomous navigation. Navigation
-# cannot take the motors back until it is explicitly restarted.
-MOTION_PRIORITY = {
-    "navigation": 10,
-    "manual": 20,
-}
+from robot.core.capabilities import (
+    CapabilityAvailability,
+    CapabilityDescriptor,
+    CapabilityFeedback,
+    CapabilityInput,
+    CapabilityOutput,
+)
+from robot.core.motion import MotionController
 
 
 class MovementTools:
-    """Single serialized authority for all commands sent to the drive."""
+    """Synchronous tool boundary for the asynchronous motion controller."""
 
-    def __init__(self, registry, drive):
+    def __init__(
+        self, registry, drive, controller=None, capability_registry=None
+    ):
         self.drive = drive
+        self.controller = controller or MotionController(drive)
+        self.capability_registry = capability_registry
         self.loop = asyncio.new_event_loop()
-        self._loop_ready = threading.Event()
         self.thread = threading.Thread(
-            target=self._run_loop,
-            name="robot-motion-loop",
-            daemon=True
+            target=self._run_loop, name="robot-motion-loop", daemon=True
         )
+        self._closed = False
+        self._lifecycle_lock = threading.Lock()
         self.thread.start()
-        if not self._loop_ready.wait(timeout=5):
-            raise RuntimeError("Motor command loop failed to start.")
-
-        self._motion_task = None
-        self._owner = None
-        self._priority = 0
-        self._sequence_task = None
-
-        self._run(self.drive.connect())
-        self._register_tools(registry)
+        try:
+            self._run(self.controller.connect())
+            self._register_tools(registry)
+            if self.capability_registry is not None:
+                self._register_body_capabilities()
+        except Exception:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self.thread.join(timeout=3)
+            raise
 
     def _run_loop(self):
         asyncio.set_event_loop(self.loop)
-        self._loop_ready.set()
         self.loop.run_forever()
 
     def _run(self, coroutine):
+        if self._closed or not self.loop.is_running():
+            if hasattr(coroutine, "close"):
+                coroutine.close()
+            raise RuntimeError("Movement controller is not running.")
         future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
         return future.result()
 
+    def _register_body_capabilities(self):
+        self.capability_registry.register(
+            CapabilityDescriptor(
+                identifier="locomotion.differential_drive",
+                name="Differential-drive base motion",
+                kind="actuator",
+                interaction_mode="command",
+                domain="locomotion",
+                description=(
+                    "Apply normalized forward/reverse and yaw commands to the "
+                    "robot's differential-drive base."
+                ),
+                inputs=(
+                    CapabilityInput(
+                        name="linear",
+                        value_type="number",
+                        description=(
+                            "Normalized forward/reverse command; positive is "
+                            "forward and negative is reverse."
+                        ),
+                        unit="normalized_command",
+                        minimum=-1.0,
+                        maximum=1.0,
+                    ),
+                    CapabilityInput(
+                        name="angular",
+                        value_type="number",
+                        description=(
+                            "Normalized yaw command; positive turns left and "
+                            "negative turns right."
+                        ),
+                        unit="normalized_command",
+                        minimum=-1.0,
+                        maximum=1.0,
+                    ),
+                    CapabilityInput(
+                        name="duration",
+                        value_type="number",
+                        description=(
+                            "Optional command duration. If omitted, the command "
+                            "continues until replaced or stopped."
+                        ),
+                        required=False,
+                        unit="seconds",
+                        minimum=0.0,
+                        exclusive_minimum=True,
+                    ),
+                ),
+                outputs=(
+                    CapabilityOutput("success", "boolean", "Whether the movement wrapper completed without raising an error."),
+                    CapabilityOutput("linear", "number", "Accepted normalized linear command.", unit="normalized_command"),
+                    CapabilityOutput("angular", "number", "Accepted normalized angular command.", unit="normalized_command"),
+                    CapabilityOutput("duration", "number", "Requested timed duration; null for continuous motion.", unit="seconds", nullable=True),
+                    CapabilityOutput("state", "string", "MotionController state after command dispatch."),
+                    CapabilityOutput("command_acknowledged", "boolean", "Whether the firmware acknowledged the command."),
+                    CapabilityOutput("status", "string", "Human-readable acknowledgement and feedback limitation."),
+                ),
+                preconditions=(
+                    "The shared MotionController is initialized and its drive interface is connected.",
+                ),
+                constraints=(
+                    "Linear and angular inputs are normalized to the inclusive range [-1, 1].",
+                    "The controller serializes commands through the single shared drive interface.",
+                    "The active MotionController has no SafetyGuard attached; this is not a safety-rated emergency-stop interlock.",
+                    "Omitting duration requests continuous motion until another command or stop replaces it.",
+                    "A timed command is stopped by the MotionController after the requested duration.",
+                ),
+                possible_effects=(
+                    "May translate the robot's base forward or backward.",
+                    "May rotate the robot's base according to the angular command.",
+                    "Combined linear and angular input may produce a curved path.",
+                ),
+                feedback=(
+                    CapabilityFeedback(
+                        name="firmware_command_acknowledgement",
+                        description="Firmware response to a DRIVE command.",
+                        evidence_kind="command_acknowledgement",
+                        supports=("The firmware accepted the requested motor output command.",),
+                        limitations=(
+                            "Does not measure wheel rotation or prove that the robot physically moved.",
+                            "Does not establish that the requested path or displacement occurred.",
+                        ),
+                    ),
+                    CapabilityFeedback(
+                        name="motion_controller_state",
+                        description="Current task state and commanded motion values from MotionController.",
+                        evidence_kind="controller_state",
+                        supports=(
+                            "Reports whether the controller considers motion idle, running, queued, completed, stopped, or errored.",
+                            "Reports the normalized command values held by the controller.",
+                        ),
+                        limitations=(
+                            "Controller state and commanded values are not independent physical-motion measurements.",
+                        ),
+                    ),
+                ),
+                implementation_ref="MovementTools.controller.move",
+            ),
+            availability_provider=self._drive_capability_availability,
+        )
+
+        self.capability_registry.register(
+            CapabilityDescriptor(
+                identifier="locomotion.stop_base",
+                name="Stop differential-drive base",
+                kind="actuator",
+                interaction_mode="command",
+                domain="locomotion",
+                description=(
+                    "Request zero motor output through the shared MotionController "
+                    "and cancel its active timed command or movement sequence."
+                ),
+                inputs=(),
+                outputs=(
+                    CapabilityOutput("success", "boolean", "Whether the stop wrapper completed without raising an error."),
+                    CapabilityOutput("state", "string", "MotionController state after the stop request."),
+                    CapabilityOutput("command_acknowledged", "boolean", "Whether firmware acknowledged the stop request."),
+                ),
+                preconditions=(
+                    "The shared MotionController is initialized and the drive interface is connected.",
+                ),
+                constraints=(
+                    "Uses the same MotionController and drive interface as all other base commands.",
+                    "The active MotionController has no SafetyGuard attached; this stop capability is not a safety-rated emergency-stop interlock.",
+                    "A successful result means the stop command was acknowledged, not that wheel rotation was independently measured.",
+                ),
+                possible_effects=(
+                    "Requests the base motors to stop.",
+                    "Cancels the active timed movement or movement sequence owned by the controller.",
+                ),
+                feedback=(
+                    CapabilityFeedback(
+                        name="stop_acknowledgement",
+                        description="Firmware acknowledgement of the STOP command.",
+                        evidence_kind="command_acknowledgement",
+                        supports=("The firmware acknowledged the stop request.",),
+                        limitations=(
+                            "Does not independently measure wheel speed or prove the base has physically come to rest.",
+                        ),
+                    ),
+                ),
+                implementation_ref="MovementTools.controller.stop",
+            ),
+            availability_provider=self._drive_capability_availability,
+        )
+
+        self.capability_registry.register(
+            CapabilityDescriptor(
+                identifier="state_feedback.motion_controller",
+                name="Read motion-controller state",
+                kind="state_feedback",
+                interaction_mode="query",
+                domain="locomotion",
+                description=(
+                    "Read the shared motion controller's task state and the "
+                    "firmware-reported commanded motor outputs."
+                ),
+                inputs=(),
+                outputs=(
+                    CapabilityOutput("state", "string", "Motion task state."),
+                    CapabilityOutput("mode", "string", "Motion task mode."),
+                    CapabilityOutput("linear", "number", "Controller-held normalized linear command.", unit="normalized_command"),
+                    CapabilityOutput("angular", "number", "Controller-held normalized angular command.", unit="normalized_command"),
+                    CapabilityOutput("sequence_id", "string", "Active or most recent sequence identifier.", nullable=True),
+                    CapabilityOutput("current_step", "integer", "Current movement sequence step index."),
+                    CapabilityOutput("total_steps", "integer", "Total movement sequence steps."),
+                    CapabilityOutput("last_error", "string", "Most recent controller error, if any.", nullable=True),
+                    CapabilityOutput(
+                        "hardware", "object", "Firmware-reported drive connection and commanded output status.",
+                        properties=(
+                            CapabilityOutput("connected", "boolean", "Whether the drive reports a live BLE connection."),
+                            CapabilityOutput("left_output", "integer", "Firmware-commanded left motor output.", nullable=True, required=False),
+                            CapabilityOutput("right_output", "integer", "Firmware-commanded right motor output.", nullable=True, required=False),
+                            CapabilityOutput("watchdog_state", "string", "Firmware-reported watchdog state; semantics are defined by firmware.", nullable=True, required=False),
+                            CapabilityOutput("linear", "number", "Simulated-drive normalized linear state.", unit="normalized_command", required=False),
+                            CapabilityOutput("angular", "number", "Simulated-drive normalized angular state.", unit="normalized_command", required=False),
+                            CapabilityOutput("feedback_type", "string", "Evidence type reported by the drive interface."),
+                        ),
+                    ),
+                ),
+                preconditions=(
+                    "The shared MotionController has been initialized.",
+                ),
+                constraints=(
+                    "Firmware status reports commanded motor output rather than encoder feedback.",
+                    "A failed status request must be treated as unavailable evidence.",
+                ),
+                possible_effects=(
+                    "Produces a status observation without intentionally changing the robot's physical state.",
+                ),
+                feedback=(
+                    CapabilityFeedback(
+                        name="controller_and_firmware_status",
+                        description="Motion task state and firmware STATUS response.",
+                        evidence_kind="controller_state",
+                        supports=(
+                            "Reports controller task state and mode.",
+                            "When connected, reports firmware-commanded left and right motor output.",
+                        ),
+                        limitations=(
+                            "Does not report measured wheel rotation, displacement, or velocity.",
+                            "A status response is a point-in-time observation and may change immediately afterward.",
+                        ),
+                    ),
+                ),
+                implementation_ref="MovementTools.controller.get_status",
+            ),
+            availability_provider=self._drive_capability_availability,
+        )
+
+    def _drive_capability_availability(self):
+        # Availability checks must not send a BLE STATUS command or wait on
+        # transport I/O. Read the drive interface's cached connection state.
+        connected = getattr(self.drive, "is_connected", None)
+        if connected is True:
+            return CapabilityAvailability("available")
+        if connected is False:
+            return CapabilityAvailability(
+                "unavailable", "The active drive interface reports disconnected."
+            )
+        return CapabilityAvailability(
+            "unknown", "The drive interface cannot report connection state without I/O."
+        )
+
     def _register_tools(self, registry):
         registry.register(
-            name="run_movement_sequence",
+            name="move_robot",
             description=(
-                "Execute an ordered sequence of timed movement steps. Use this "
-                "for requests containing multiple movements, such as forward, "
-                "turn left, then reverse. Each step starts only after the "
-                "previous step duration has elapsed. Include a duration for "
-                "every step. The sequence stops the motors when complete."
+                "Execute one physical movement command. Positive linear moves "
+                "forward, negative linear reverses. Positive angular turns left "
+                "in place when linear is zero; negative angular turns right. "
+                "Duration is optional; if supplied it must be greater than zero. "
+                "Use stop_robot to stop continuous movement."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "linear": {"type": "number", "minimum": -1, "maximum": 1},
+                    "angular": {"type": "number", "minimum": -1, "maximum": 1},
+                    "duration": {
+                        "type": "number", "exclusiveMinimum": 0,
+                        "description": "Optional duration in seconds; omit for continuous movement."
+                    }
+                },
+                "required": ["linear", "angular"]
+            },
+            handler=self.move
+        )
+        registry.register(
+            name="execute_movement_sequence",
+            description=(
+                "Execute a strict ordered list of movement steps asynchronously. "
+                "Every step requires linear, angular, and positive duration in "
+                "seconds. The next step starts only after the previous duration. "
+                "A new movement command or stop_robot replaces/cancels the sequence."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "steps": {
                         "type": "array",
-                        "description": "Ordered movement steps; each duration is in seconds.",
+                        "description": (
+                            "Ordered movement steps. Each object has linear "
+                            "(-1..1), angular (-1..1), and a finite positive duration in seconds."
+                        ),
                         "items": {
                             "type": "object",
                             "properties": {
@@ -73,228 +327,56 @@ class MovementTools:
                 },
                 "required": ["steps"]
             },
-            handler=self.run_sequence
-        )
-        registry.register(
-            name="move_robot",
-            description=(
-                "Set robot movement. Linear: -1 to 1, positive forward. "
-                "Angular: -1 to 1, positive left. Optional duration is "
-                "in seconds. Without duration, movement continues until "
-                "another movement command or stop_robot."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "linear": {"type": "number"},
-                    "angular": {"type": "number"},
-                    "duration": {
-                        "type": "number",
-                        "description": "Optional movement duration in seconds."
-                    }
-                },
-                "required": ["linear", "angular"]
-            },
-            handler=self.move
+            handler=self.execute_sequence
         )
         registry.register(
             name="stop_robot",
-            description="Immediately stop all robot movement, including autonomous movement.",
+            description="Immediately stop motor output and cancel any active timed movement or sequence.",
             parameters={"type": "object", "properties": {}, "required": []},
             handler=self.stop
         )
         registry.register(
             name="get_motor_status",
-            description="Check the BLE motor connection and current movement owner.",
+            description=(
+                "Read motion task state and firmware-reported motor output. "
+                "Firmware output is commanded power, not measured wheel motion."
+            ),
             parameters={"type": "object", "properties": {}, "required": []},
             handler=self.get_status
         )
 
-    async def _replace_motion(self, linear, angular, duration, owner):
-        current_task = asyncio.current_task()
-        priority = MOTION_PRIORITY.get(owner)
-        if priority is None:
-            raise ValueError(f"Unknown movement owner: {owner}")
-
-        if self._owner is not None and priority < self._priority:
-            return False
-
-        if self._sequence_task is not None and current_task is not self._sequence_task:
-            self._sequence_task.cancel()
-            self._sequence_task = None
-
-        old_task = self._motion_task
-        if old_task is not None and not old_task.done():
-            old_task.cancel()
-            await asyncio.gather(old_task, return_exceptions=True)
-
-        if duration is not None and duration <= 0:
-            await self.drive.stop()
-            self._motion_task = None
-            self._owner = None
-            self._priority = 0
-            return True
-
-        self._owner = owner
-        self._priority = priority
-
-        # Do not report a command as accepted until BLE has actually
-        # accepted the motor write. The Arduino holds the output afterward.
-        try:
-            await self.drive.move(linear, angular)
-        except Exception:
-            self._owner = None
-            self._priority = 0
-            try:
-                await self.drive.stop()
-            except Exception as stop_error:
-                print(f"[MOTOR] Stop after failed command also failed: {stop_error}")
-            raise
-
-        self._motion_task = asyncio.create_task(
-            self._motion_loop(duration, owner)
-        )
-        print(
-            f"[MOTOR] START owner={owner} linear={linear:.2f} "
-            f"angular={angular:.2f} duration={duration}"
-        )
-        return True
-
-    async def _motion_loop(self, duration, owner):
-        current_task = asyncio.current_task()
-        try:
-            if duration is None:
-                await asyncio.Future()
-            else:
-                await asyncio.sleep(duration)
-                if self._motion_task is current_task:
-                    await self.drive.stop()
-                    self._motion_task = None
-                    self._owner = None
-                    self._priority = 0
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            print(f"[MOTOR] Movement error for {owner}: {error}")
-            if self._motion_task is current_task:
-                self._motion_task = None
-                self._owner = None
-                self._priority = 0
-                try:
-                    await self.drive.stop()
-                except Exception as stop_error:
-                    print(f"[MOTOR] Stop after failure also failed: {stop_error}")
-
-    async def _sequence_runner(self, steps):
-        try:
-            for index, step in enumerate(steps, start=1):
-                accepted = await self._replace_motion(
-                    step["linear"], step["angular"], step["duration"], "manual"
-                )
-                if not accepted:
-                    return {"success": False, "completed_steps": index - 1,
-                            "status": "Sequence interrupted by another motion owner."}
-                await asyncio.sleep(step["duration"])
-            await self._stop_motion(owner="manual")
-            return {"success": True, "completed_steps": len(steps),
-                    "status": "Movement sequence completed and motors stopped."}
-        finally:
-            if self._sequence_task is asyncio.current_task():
-                self._sequence_task = None
-
-    def run_sequence(self, steps):
-        if not isinstance(steps, list) or not steps:
-            raise ValueError("steps must be a non-empty list.")
-        normalized = []
-        for index, step in enumerate(steps):
-            if not isinstance(step, dict):
-                raise ValueError(f"Step {index + 1} must be an object.")
-            duration = float(step["duration"])
-            if duration <= 0 or duration > MAX_DURATION:
-                raise ValueError(f"Step {index + 1} duration must be between 0 and {MAX_DURATION} seconds.")
-            normalized.append({
-                "linear": max(-1.0, min(1.0, float(step["linear"]))),
-                "angular": max(-1.0, min(1.0, float(step["angular"]))),
-                "duration": duration
-            })
-        async def execute():
-            task = asyncio.create_task(self._sequence_runner(normalized))
-            self._sequence_task = task
-            return await task
-        return self._run(execute())
-
-    def move(self, linear, angular, duration=None, owner="manual"):
-        linear = max(-1.0, min(1.0, float(linear)))
-        angular = max(-1.0, min(1.0, float(angular)))
-        if duration is not None:
-            duration = max(0.0, min(MAX_DURATION, float(duration)))
-
-        accepted = self._run(
-            self._replace_motion(linear, angular, duration, owner)
-        )
+    def move(self, linear, angular, duration=None):
+        result = self._run(self.controller.move(linear, angular, duration))
         return {
-            "success": accepted,
-            "accepted": accepted,
-            "owner": owner if accepted else self._owner,
-            "linear": linear,
-            "angular": angular,
-            "duration": duration,
-            "status": (
-                "Movement command accepted."
-                if accepted else
-                f"Command rejected; {self._owner} currently owns the motors."
-            )
+            "success": True,
+            **result,
+            "status": "Command accepted by firmware; wheel movement is not independently measured."
         }
 
-    async def _stop_motion(self, owner=None, force=False):
-        if not force and owner is not None and self._owner != owner:
-            return False
-
-        sequence_task = self._sequence_task
-        if sequence_task is not None and sequence_task is not asyncio.current_task():
-            sequence_task.cancel()
-            self._sequence_task = None
-
-        old_task = self._motion_task
-        if old_task is not None and not old_task.done():
-            old_task.cancel()
-            await asyncio.gather(old_task, return_exceptions=True)
-
-        self._motion_task = None
-        self._owner = None
-        self._priority = 0
-        await self.drive.stop()
-        return True
-
-    def stop(self, owner=None):
-        # owner=None is the user-facing emergency/explicit stop and always
-        # interrupts whichever behavior currently controls the motors.
-        stopped = self._run(self._stop_motion(owner=owner))
-        if stopped:
-            print("[MOTOR] STOP")
+    def execute_sequence(self, steps):
+        result = self._run(self.controller.execute_sequence(steps))
         return {
-            "success": stopped,
-            "stopped": stopped,
-            "status": "Motors stopped." if stopped else
-                f"Stop ignored; {self._owner} owns the motors."
+            **result,
+            "status": "Sequence queued. Use get_motor_status to inspect progress."
         }
+
+    def stop(self):
+        result = self._run(self.controller.stop())
+        return {"success": True, **result}
 
     def get_status(self):
-        connected = (
-            self.drive.client is not None
-            and self.drive.client.is_connected
-        )
-        return {
-            "connected": connected,
-            "status": "connected" if connected else "disconnected",
-            "movement_owner": self._owner
-        }
+        return self._run(self.controller.get_status())
 
     def shutdown(self):
-        if self.loop.is_running():
+        with self._lifecycle_lock:
+            if self._closed:
+                return
             try:
-                self._run(self._stop_motion(force=True))
-                self._run(self.drive.disconnect())
+                self._run(self.controller.shutdown())
             finally:
-                self.loop.call_soon_threadsafe(self.loop.stop)
+                self._closed = True
+                if self.loop.is_running():
+                    self.loop.call_soon_threadsafe(self.loop.stop)
                 self.thread.join(timeout=3)
+                if not self.thread.is_alive():
+                    self.loop.close()

@@ -3,3 +3,4 @@ pyserial
 opencv-python
 numpy
 PyYAML
+vosk
