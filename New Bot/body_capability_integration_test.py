@@ -37,6 +37,7 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         self.capabilities = CapabilityRegistry()
         self.runtime = FakePerceptionRuntime()
         self.drive = SimulatedDrive()
+        self.movement = None
         register_perception_tools(
             self.tools, self.runtime, capability_registry=self.capabilities
         )
@@ -68,6 +69,9 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         )
         self.assertNotIn("drive_toward_target", catalog)
         self.assertNotIn("manipulation.end_effector", catalog)
+        subsystems = self.capabilities.snapshot()["subsystems"]
+        manipulation = next(item for item in subsystems if item["id"] == "manipulation")
+        self.assertEqual(manipulation["availability"]["state"], "unavailable")
 
     def test_live_availability_comes_from_active_interfaces(self):
         catalog = self._by_id()
