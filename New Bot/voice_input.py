@@ -5,6 +5,7 @@ model is downloaded automatically on first launch. Audio remains local:
 the phone streams to this computer and Vosk performs recognition offline.
 """
 import json
+import importlib.util
 from array import array
 import shutil
 import subprocess
@@ -63,6 +64,35 @@ class IpWebcamVoiceInput:
             "If needed, the Vosk model will be installed automatically."
         )
         return True
+
+    def get_status(self):
+        """Return read-only status for the configured speech-input interface."""
+        process = self._process
+        stream_process_running = (
+            process is not None and process.poll() is None
+        )
+        ffmpeg_available = shutil.which("ffmpeg") is not None
+        try:
+            vosk_available = importlib.util.find_spec("vosk") is not None
+        except (ImportError, ValueError):
+            vosk_available = False
+        listener_running = (
+            self._thread is not None and self._thread.is_alive()
+        )
+        return {
+            "configured": bool(self.audio_url),
+            "ffmpeg_available": ffmpeg_available,
+            "vosk_available": vosk_available,
+            "listener_running": listener_running,
+            "stream_process_running": stream_process_running,
+            "available": (
+                bool(self.audio_url)
+                and ffmpeg_available
+                and vosk_available
+                and listener_running
+                and stream_process_running
+            ),
+        }
 
     def stop(self):
         self._stop_event.set()
