@@ -112,6 +112,7 @@ class MovementTools:
                 constraints=(
                     "Linear and angular inputs are normalized to the inclusive range [-1, 1].",
                     "The controller serializes commands through the single shared drive interface.",
+                    "The active MotionController has no SafetyGuard attached; this is not a safety-rated emergency-stop interlock.",
                     "Omitting duration requests continuous motion until another command or stop replaces it.",
                     "A timed command is stopped by the MotionController after the requested duration.",
                 ),
@@ -171,6 +172,7 @@ class MovementTools:
                 ),
                 constraints=(
                     "Uses the same MotionController and drive interface as all other base commands.",
+                    "The active MotionController has no SafetyGuard attached; this stop capability is not a safety-rated emergency-stop interlock.",
                     "A successful result means the stop command was acknowledged, not that wheel rotation was independently measured.",
                 ),
                 possible_effects=(
