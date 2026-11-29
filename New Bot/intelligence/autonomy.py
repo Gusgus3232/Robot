@@ -327,6 +327,41 @@ class AutonomousTaskRunner:
         return name, arguments
 
     @staticmethod
+    def _parse_text_tool_action(content, available_tools):
+        """Recover a structured action only when the model names a real capability."""
+        if not isinstance(content, str) or not content.strip():
+            return None, None
+        candidate = content.strip()
+        if candidate.startswith("```"):
+            candidate = "\n".join(
+                line for line in candidate.splitlines()
+                if not line.strip().startswith("```")
+            ).strip()
+        try:
+            payload = json.loads(candidate)
+        except json.JSONDecodeError:
+            start, end = candidate.find("{"), candidate.rfind("}")
+            if start < 0 or end <= start:
+                return None, None
+            try:
+                payload = json.loads(candidate[start:end + 1])
+            except json.JSONDecodeError:
+                return None, None
+        if not isinstance(payload, dict):
+            return None, None
+        name = payload.get("name")
+        arguments = payload.get("parameters", payload.get("arguments", {}))
+        if not isinstance(name, str) or not isinstance(arguments, dict):
+            return None, None
+        if name not in available_tools:
+            return None, (
+                f"The requested function '{name}' does not exist. "
+                "Use only these exact registered tool names: "
+                + ", ".join(sorted(available_tools))
+            )
+        return {"type": "function", "function": {"name": name, "arguments": arguments}}, None
+
+    @staticmethod
     def _tool_succeeded(result):
         if not result.get("success"):
             return False
@@ -468,7 +503,7 @@ class AutonomousTaskRunner:
             "'TASK_COMPLETE: ' followed by a concise result. If it cannot be achieved "
             "safely or the robot lacks the required physical capability, stop and respond "
             "with 'TASK_ABORT: ' followed by the specific reason. Otherwise, select the "
-            "next useful tool call; do not replace action with planning narration."
+            "next useful tool call; use only exact function names and parameter schemas from the supplied tool definitions; never invent or rename a capability. Tool requests must be native tool calls, not JSON or prose in the response body. Do not narrate private reasoning."
         )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -675,6 +710,20 @@ class AutonomousTaskRunner:
                     break
 
                 tool_calls = response.get("tool_calls", [])
+                recovered_text_action = False
+                text_action_error = None
+                if not tool_calls:
+                    recovered, text_action_error = self._parse_text_tool_action(
+                        response.get("content", ""), available
+                    )
+                    if recovered is not None:
+                        tool_calls = [recovered]
+                        recovered_text_action = True
+                        print(
+                            "[AUTONOMY] Recovered structured action from text using "
+                            f"registered capability '{recovered['function']['name']}'.",
+                            flush=True,
+                        )
                 if not tool_calls:
                     answer = (response.get("content") or "").strip()
                     if answer.startswith("TASK_COMPLETE:"):
@@ -793,7 +842,11 @@ class AutonomousTaskRunner:
 
                     idle_decisions += 1
                     print(f"[AUTONOMY] Planner returned no tool call (idle {idle_decisions}/3): {answer[:500]!r}", flush=True)
-                    messages.append({"role": "assistant", "content": answer})
+                    # Do not feed verbose free-form reasoning back into the model.
+                    messages.append({
+                        "role": "assistant",
+                        "content": "Previous response did not invoke a registered tool or return a terminal task result.",
+                    })
                     # A prose-only planner response must not cause an identical
                     # decision retry with no new evidence. Refresh perception and
                     # put the result into the planner context before asking again.
@@ -833,7 +886,10 @@ class AutonomousTaskRunner:
                 if too_many_tool_calls:
                     tool_calls = tool_calls[:self.MAX_TOOL_CALLS_PER_DECISION]
 
-                raw_message = None if too_many_tool_calls else response.get("raw", {}).get("message")
+                raw_message = (
+                    None if too_many_tool_calls or recovered_text_action
+                    else response.get("raw", {}).get("message")
+                )
                 messages.append(raw_message or {
                     "role": "assistant",
                     "content": response.get("content", ""),
