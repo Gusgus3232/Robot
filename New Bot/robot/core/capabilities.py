@@ -48,6 +48,7 @@ class CapabilityInput:
     unit: Optional[str] = None
     minimum: Optional[float] = None
     maximum: Optional[float] = None
+    exclusive_minimum: bool = False
 
     def __post_init__(self):
         _non_empty_text(self.name, "Input name")
@@ -66,6 +67,12 @@ class CapabilityInput:
         if self.minimum is not None and self.maximum is not None:
             if self.minimum > self.maximum:
                 raise ValueError("Input minimum cannot exceed maximum.")
+        if not isinstance(self.exclusive_minimum, bool):
+            raise TypeError("Input exclusive_minimum flag must be boolean.")
+        if self.exclusive_minimum and self.minimum is None:
+            raise ValueError("exclusive_minimum requires a minimum bound.")
+        if self.exclusive_minimum and self.maximum is not None and self.minimum == self.maximum:
+            raise ValueError("An exclusive minimum cannot equal the maximum bound.")
         if (self.minimum is not None or self.maximum is not None) and (
             self.value_type not in {"number", "integer"}
         ):
@@ -84,6 +91,8 @@ class CapabilityInput:
             result["minimum"] = self.minimum
         if self.maximum is not None:
             result["maximum"] = self.maximum
+        if self.exclusive_minimum:
+            result["exclusive_minimum"] = True
         return result
 
 
@@ -104,6 +113,8 @@ class CapabilityFeedback:
             raise ValueError(
                 f"Unsupported evidence kind {self.evidence_kind!r}."
             )
+        if not isinstance(self.supports, tuple) or not isinstance(self.limitations, tuple):
+            raise TypeError("Feedback supports and limitations must be tuples.")
         if not self.supports or not self.limitations:
             raise ValueError(
                 "Feedback must state both what it supports and its limitations."
@@ -168,7 +179,7 @@ class CapabilityDescriptor:
             self.identifier
         ):
             raise ValueError(
-                "Capability identifier must be a stable lowercase dotted/slashed "
+                "Capability identifier must be a stable lowercase dotted "
                 "identifier, for example 'locomotion.differential_drive'."
             )
         _non_empty_text(self.name, "Capability name")
@@ -191,11 +202,11 @@ class CapabilityDescriptor:
             if not isinstance(values, tuple):
                 raise TypeError(f"Capability {field_name} must be a tuple.")
 
+        if any(not isinstance(item, CapabilityInput) for item in self.inputs):
+            raise TypeError("Capability inputs must be CapabilityInput instances.")
         input_names = [item.name for item in self.inputs]
         if len(input_names) != len(set(input_names)):
             raise ValueError("Capability input names must be unique.")
-        if any(not isinstance(item, CapabilityInput) for item in self.inputs):
-            raise TypeError("Capability inputs must be CapabilityInput instances.")
         if any(not isinstance(item, CapabilityFeedback) for item in self.feedback):
             raise TypeError(
                 "Capability feedback must be CapabilityFeedback instances."
