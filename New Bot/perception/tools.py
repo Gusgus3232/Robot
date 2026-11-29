@@ -190,6 +190,14 @@ def _visual_capability_availability(runtime):
             f"Perception status could not be read: {type(error).__name__}: {error}",
         )
 
+    if status.get("connected") is False:
+        return CapabilityAvailability(
+            "unavailable", "The camera reports disconnected."
+        )
+    if status.get("connected") is not True:
+        return CapabilityAvailability(
+            "unknown", "The camera connection state is unavailable."
+        )
     if status.get("running") is not True:
         return CapabilityAvailability(
             "unavailable", "The camera/perception runtime is not running."
