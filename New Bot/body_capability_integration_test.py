@@ -1,0 +1,116 @@
+import unittest
+
+from perception.tools import register_perception_tools
+from robot.core.capabilities import CapabilityRegistry
+from robot.hardware.drive import SimulatedDrive
+from robot.tools.movement import MovementTools
+from robot.tools.registry import ToolRegistry
+
+
+class FakePerceptionRuntime:
+    def __init__(self, running=True, frame_age=0.02, detection_age=0.04, ready=True):
+        self.running = running
+        self.frame_age = frame_age
+        self.detection_age = detection_age
+        self.ready = ready
+
+    def get_status(self):
+        return {
+            "running": self.running,
+            "has_frame": self.frame_age is not None,
+            "frame_age_seconds": self.frame_age,
+            "fast_model_ready": self.ready,
+            "fast_detection_age_seconds": self.detection_age,
+            "fast_model_error": None if self.ready else "model unavailable",
+        }
+
+    def describe_scene(self):
+        return {"objects": []}
+
+    def inspect_visual_input(self, instruction=None, target=None):
+        return {"objects": []}
+
+
+class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tools = ToolRegistry()
+        self.capabilities = CapabilityRegistry()
+        self.runtime = FakePerceptionRuntime()
+        self.drive = SimulatedDrive()
+        register_perception_tools(
+            self.tools, self.runtime, capability_registry=self.capabilities
+        )
+        self.movement = MovementTools(
+            self.tools, self.drive, capability_registry=self.capabilities
+        )
+
+    def tearDown(self):
+        if self.movement is not None:
+            self.movement.shutdown()
+
+    def _by_id(self):
+        return {
+            item["id"]: item
+            for item in self.capabilities.snapshot()["capabilities"]
+        }
+
+    def test_catalog_contains_only_registered_body_and_sensor_primitives(self):
+        catalog = self._by_id()
+        self.assertEqual(
+            set(catalog),
+            {
+                "locomotion.differential_drive",
+                "locomotion.stop_base",
+                "state_feedback.motion_controller",
+                "vision.inventory_scene",
+                "vision.query_objects",
+            },
+        )
+        self.assertNotIn("drive_toward_target", catalog)
+        self.assertNotIn("manipulation.end_effector", catalog)
+
+    def test_live_availability_comes_from_active_interfaces(self):
+        catalog = self._by_id()
+        self.assertEqual(
+            catalog["locomotion.differential_drive"]["availability"]["state"],
+            "available",
+        )
+        self.assertEqual(
+            catalog["vision.query_objects"]["availability"]["state"],
+            "available",
+        )
+
+    def test_stale_camera_marks_visual_sensing_unavailable(self):
+        self.runtime.frame_age = 2.0
+        catalog = self._by_id()
+        self.assertEqual(
+            catalog["vision.query_objects"]["availability"]["state"],
+            "unavailable",
+        )
+        self.assertIn(
+            "stale",
+            catalog["vision.query_objects"]["availability"]["reason"],
+        )
+
+    def test_catalog_generation_does_not_dispatch_motion(self):
+        self.capabilities.snapshot()
+        self.capabilities.to_json()
+        self.assertEqual(self.drive.linear, 0.0)
+        self.assertEqual(self.drive.angular, 0.0)
+
+    def test_motion_feedback_explicitly_disclaims_wheel_measurement(self):
+        feedback = self._by_id()[
+            "locomotion.differential_drive"
+        ]["feedback"]
+        limitations = [
+            limitation
+            for item in feedback
+            for limitation in item["limitations"]
+        ]
+        self.assertTrue(
+            any("wheel rotation" in item for item in limitations)
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
