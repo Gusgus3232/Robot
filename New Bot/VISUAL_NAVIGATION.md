@@ -37,6 +37,13 @@ The AI can select among these capabilities:
 - drive_toward_target — closed-loop visual approach or persistent follow
 - search_for_target — bounded in-place visual search; stops when the target is found
 
+The AI should classify the requested outcome before choosing tools: simple
+single-target navigation, persistent following, multi-object spatial tasks,
+contact interaction, avoidance, or terrain traversal. Compound tasks require
+separate inspection of each relevant object and visual verification of the
+requested relationship; reaching one object is not proof that a multi-object
+goal is complete.
+
 The AI decides whether to inspect detections, track, search, approach, follow,
 hold position, or stop. Search is a configurable capability rather than a fixed
 spin: by default it uses a 14-second active-rotation budget, short rotation pulses,
@@ -54,6 +61,27 @@ estimate based on commanded motion and visual observations, not measured heading
 or wheel odometry. The drive_toward_target controller uses the same adaptive
 search when the target is initially absent or is lost. After a standalone search,
 the AI receives the detection and chooses the next action.
+
+### Color-aware visual queries and physical affordances
+
+inspect_visual_input accepts color-aware queries such as 'yellow objects',
+'yellow ball', or 'blue cup'. Color filtering checks HSV pixels inside YOLOE
+detection boxes/masks for red, orange, yellow, green, blue, purple, black, and
+white. YOLOE must still detect the object's category first; this is an approximate
+image-color filter, not a general-purpose color segmentation system.
+
+The planner should inspect all relevant entities before multi-object tasks. A
+request to push a lightweight ball toward a visible opening is a cautious,
+visually monitored contact task: the robot can only use brief wheel-movement
+pulses and camera observations, with no force or contact feedback. It must verify
+the object's movement rather than treating arrival at the object as success.
+
+The current platform is wheeled and camera-only. It has no legs, arm, gripper,
+force/contact sensor, depth camera, or obstacle-ranging sensor. Climbing over
+obstacles, jumping, lifting, and grasping are unsupported; the planner must not
+attempt to simulate those actions by ramming an obstacle. Avoidance can only be
+based on currently visible detections and conservative short movements, not
+guaranteed obstacle-free path planning.
 
 ## YOLOE + ByteTrack perception
 
