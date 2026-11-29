@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from intelligence.agent import RobotAgent
+from intelligence.autonomy import AutonomousTaskRunner
 from perception.camera import Camera
 from robot.core.capabilities import CapabilityRegistry
 from robot.tools.registry import ToolRegistry
@@ -40,6 +41,16 @@ class HardwareTruthTests(unittest.TestCase):
         self.assertIn('"capabilities": []', prompt)
         self.assertIn("Unlisted hardware is unknown/not registered", prompt)
         self.assertNotIn("The robot has physical motors and a live camera", prompt)
+
+    def test_autonomous_planner_receives_live_body_inventory(self):
+        capabilities = CapabilityRegistry()
+        runner = AutonomousTaskRunner(
+            object(), ToolRegistry(), object(), body_capabilities=capabilities
+        )
+        prompt = runner._planner_system_prompt("planner base prompt")
+        self.assertIn("AUTHORITATIVE LIVE BODY INVENTORY", prompt)
+        self.assertIn("Unlisted hardware is unknown/not registered", prompt)
+        self.assertIn("motor count/layout", prompt)
 
     def test_router_no_tool_decision_does_not_remove_inventory_context(self):
         class Provider:
