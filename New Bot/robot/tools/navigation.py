@@ -437,6 +437,11 @@ class NavigationController:
             active_turn += pulse_elapsed
             phase_turn += pulse_elapsed
             self._stop_motion(generation=generation)
+            # Frame timestamps share the camera's monotonic clock. Ignore any
+            # detector result captured during the rotation pulse; evaluate only
+            # a frame captured after the robot has stopped.
+            stopped_at = time.monotonic()
+            last_evaluated_frame = max(last_evaluated_frame, stopped_at)
 
             # Do not issue another turn until a newer detector frame has arrived.
             frame_deadline = min(
