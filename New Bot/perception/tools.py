@@ -321,6 +321,7 @@ def _register_visual_capabilities(capability_registry, runtime):
             identifier="vision.inventory_scene",
             name="Inventory visible scene objects",
             kind="sensor",
+            interaction_mode="query",
             domain="vision",
             description=(
                 "Read the labels and counts of objects detected in the current "
