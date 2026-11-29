@@ -215,8 +215,10 @@ class MovementTools:
                         "hardware", "object", "Firmware-reported drive connection and commanded output status.",
                         properties=(
                             CapabilityOutput("connected", "boolean", "Whether the drive reports a live BLE connection."),
-                            CapabilityOutput("left_output", "integer", "Firmware-commanded left motor output.", nullable=True),
-                            CapabilityOutput("right_output", "integer", "Firmware-commanded right motor output.", nullable=True),
+                            CapabilityOutput("left_output", "integer", "Firmware-commanded left motor output.", nullable=True, required=False),
+                            CapabilityOutput("right_output", "integer", "Firmware-commanded right motor output.", nullable=True, required=False),
+                            CapabilityOutput("linear", "number", "Simulated-drive normalized linear state.", unit="normalized_command", required=False),
+                            CapabilityOutput("angular", "number", "Simulated-drive normalized angular state.", unit="normalized_command", required=False),
                             CapabilityOutput("feedback_type", "string", "Evidence type reported by the drive interface."),
                         ),
                     ),
