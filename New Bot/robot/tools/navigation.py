@@ -378,6 +378,12 @@ class NavigationController:
         else:
             direction = 1.0
 
+        self._set_status(
+            search_direction="left" if direction > 0 else "right",
+            search_effort_seconds=search_budget_seconds,
+            last_seen_bearing=last_bearing,
+            predicted_bearing=predicted_bearing
+        )
         active_turn = 0.0
         phase_turn = 0.0
         started = time.monotonic()
@@ -437,6 +443,10 @@ class NavigationController:
             active_turn += pulse_elapsed
             phase_turn += pulse_elapsed
             self._stop_motion(generation=generation)
+            self._set_status(
+                search_direction="left" if direction > 0 else "right",
+                search_active_seconds=round(active_turn, 2)
+            )
             # Frame timestamps share the camera's monotonic clock. Ignore any
             # detector result captured during the rotation pulse; evaluate only
             # a frame captured after the robot has stopped.
@@ -474,6 +484,10 @@ class NavigationController:
             if phase_turn >= SEARCH_REVERSE_INTERVAL:
                 direction *= -1.0
                 phase_turn = 0.0
+                self._set_status(
+                    search_direction="left" if direction > 0 else "right",
+                    message=f"Continuing the search for {target} from the opposite direction."
+                )
 
         self._stop_motion(generation=generation)
         return None
@@ -873,7 +887,7 @@ class NavigationTools:
                 "With maintain_target=false, it stops at the selected size threshold and "
                 "ends the one-time approach. Choose the target and visual threshold "
                 "appropriate to the goal. If the target is not visible or is lost, "
-                "the controller performs a bounded in-place search before failing. You may "
+                "the controller performs an adaptive, frame-stepped in-place search before failing. You may "
                 "instead combine perception tools and move_robot yourself."
             ),
             parameters={
