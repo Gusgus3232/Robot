@@ -5,6 +5,7 @@ from robot.core.capabilities import (
     CapabilityDescriptor,
     CapabilityFeedback,
     CapabilityInput,
+    CapabilityOutput,
 )
 
 
@@ -259,6 +260,34 @@ def _register_visual_capabilities(capability_registry, runtime):
                     description="Object category or visual description to query in the current frame.",
                 ),
             ),
+            outputs=(
+                CapabilityOutput("instruction", "string", "The visual query that was evaluated."),
+                CapabilityOutput(
+                    "detections", "array", "Matching detections from the latest YOLOE frame.",
+                    item_type="object",
+                    properties=(
+                        CapabilityOutput("label", "string", "Detected object category."),
+                        CapabilityOutput("confidence", "number", "Detector confidence score."),
+                        CapabilityOutput("box", "array", "Pixel-space bounding box [x1, y1, x2, y2].", unit="pixels", item_type="number"),
+                        CapabilityOutput("track_id", "integer", "ByteTrack identity when available.", nullable=True),
+                        CapabilityOutput("center", "array", "Normalized image center [x, y] in the range 0..1.", unit="normalized_image_coordinates", item_type="number"),
+                        CapabilityOutput("normalized_box", "array", "Normalized image bounding box [x1, y1, x2, y2].", unit="normalized_image_coordinates", item_type="number"),
+                        CapabilityOutput("apparent_size_ratio", "number", "Bounding-box area divided by frame area."),
+                        CapabilityOutput("relative_proximity_hint", "string", "Qualitative image-size heuristic, not metric depth."),
+                        CapabilityOutput(
+                            "frame_size", "object", "Source image dimensions.",
+                            properties=(
+                                CapabilityOutput("width", "integer", "Frame width in pixels.", unit="pixels"),
+                                CapabilityOutput("height", "integer", "Frame height in pixels.", unit="pixels"),
+                            ),
+                        ),
+                        CapabilityOutput("source", "string", "Detection/tracking source identifier."),
+                    ),
+                ),
+                CapabilityOutput("timestamp", "number", "Monotonic timestamp of the analyzed detector snapshot.", unit="seconds"),
+                CapabilityOutput("model", "string", "Perception model/pipeline identifier."),
+                CapabilityOutput("distance_note", "string", "Limitation statement about apparent size and distance."),
+            ),
             preconditions=(
                 "The camera/perception runtime is running.",
                 "The YOLOE detector is ready and has produced a fresh result.",
@@ -289,6 +318,22 @@ def _register_visual_capabilities(capability_registry, runtime):
                 "camera scene using the configured YOLOE vocabulary."
             ),
             inputs=(),
+            outputs=(
+                CapabilityOutput("caption", "string", "Detector-backed natural-language inventory summary."),
+                CapabilityOutput(
+                    "objects", "array", "All recognized objects in the current detector snapshot.",
+                    item_type="object",
+                    properties=(
+                        CapabilityOutput("label", "string", "Detected object category."),
+                        CapabilityOutput("confidence", "number", "Detector confidence score."),
+                        CapabilityOutput("box", "array", "Pixel-space bounding box [x1, y1, x2, y2].", unit="pixels", item_type="number"),
+                        CapabilityOutput("track_id", "integer", "ByteTrack identity when available.", nullable=True),
+                        CapabilityOutput("source", "string", "Detection/tracking source identifier."),
+                    ),
+                ),
+                CapabilityOutput("timestamp", "number", "Monotonic timestamp of the analyzed detector snapshot.", unit="seconds"),
+                CapabilityOutput("model", "string", "Perception model/pipeline identifier."),
+            ),
             preconditions=(
                 "The camera/perception runtime is running.",
                 "The YOLOE detector is ready and has produced a fresh result.",
