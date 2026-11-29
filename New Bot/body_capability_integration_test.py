@@ -92,6 +92,7 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
                 "locomotion.differential_drive",
                 "locomotion.stop_base",
                 "state_feedback.motion_controller",
+                "state_feedback.camera_runtime",
                 "vision.inventory_scene",
                 "vision.query_objects",
             },
@@ -104,6 +105,16 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
             catalog["vision.query_objects"]["interaction_mode"],
             "query",
         )
+        self.assertEqual(
+            catalog["state_feedback.camera_runtime"]["interaction_mode"],
+            "query",
+        )
+        camera_outputs = {
+            item["name"]: item
+            for item in catalog["state_feedback.camera_runtime"]["outputs"]
+        }
+        self.assertIn("frame_age_seconds", camera_outputs)
+        self.assertTrue(camera_outputs["frame_age_seconds"]["nullable"])
         self.assertNotIn("drive_toward_target", catalog)
         self.assertNotIn("manipulation.end_effector", catalog)
         subsystems = self.capabilities.snapshot()["subsystems"]
