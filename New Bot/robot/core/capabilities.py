@@ -159,6 +159,9 @@ class CapabilityOutput:
             raise TypeError("Output properties must be a tuple.")
         if any(not isinstance(item, CapabilityOutput) for item in self.properties):
             raise TypeError("Nested output properties must be CapabilityOutput instances.")
+        property_names = [item.name for item in self.properties]
+        if len(property_names) != len(set(property_names)):
+            raise ValueError("Nested output property names must be unique.")
         if self.value_type == "array":
             if self.item_type not in _VALUE_TYPES:
                 raise ValueError("Array outputs must declare a supported item_type.")
