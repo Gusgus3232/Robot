@@ -17,7 +17,6 @@ class AutonomousTaskRunner:
         "start_autonomous_task",
         "stop_autonomous_task",
         "get_autonomous_task_status",
-        "execute_movement_sequence",
         "stop_navigation",
     }
     VISUAL_TOOLS = {
@@ -380,9 +379,10 @@ class AutonomousTaskRunner:
         if self._cancel.is_set() or generation != self._generation:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
 
-        if name in ("move_robot", "stop_robot"):
-            # A direct AI-selected motor command takes ownership from the
-            # background target-navigation capability first.
+        if name in ("move_robot", "execute_movement_sequence", "stop_robot"):
+            # All AI-issued motor commands share one ownership and validation
+            # boundary. A sequence is a physical action, not an orchestration
+            # control tool, and must be visible to the planner.
             if "stop_navigation" in self.registry.list_tools():
                 self.registry.execute("stop_navigation", {})
             with self._motion_lock:
@@ -414,21 +414,45 @@ class AutonomousTaskRunner:
                     }, visual_observed
 
                 try:
-                    linear = float(arguments.get("linear", 0.0))
-                    angular = float(arguments.get("angular", 0.0))
-                    if not math.isfinite(linear) or not math.isfinite(angular):
-                        raise ValueError("Movement values must be finite.")
-                    arguments["linear"] = max(-1.0, min(1.0, linear))
-                    arguments["angular"] = max(-1.0, min(1.0, angular))
-                    requested_duration = arguments.get("duration")
-                    if requested_duration is None:
-                        duration = self.MAX_ACTION_DURATION
+                    if name == "move_robot":
+                        linear = float(arguments.get("linear", 0.0))
+                        angular = float(arguments.get("angular", 0.0))
+                        if not math.isfinite(linear) or not math.isfinite(angular):
+                            raise ValueError("Movement values must be finite.")
+                        arguments["linear"] = max(-1.0, min(1.0, linear))
+                        arguments["angular"] = max(-1.0, min(1.0, angular))
+                        requested_duration = arguments.get("duration")
+                        if requested_duration is None:
+                            duration = self.MAX_ACTION_DURATION
+                        else:
+                            duration = float(requested_duration)
+                            if not math.isfinite(duration) or duration <= 0:
+                                raise ValueError("Movement duration must be finite and positive.")
+                            duration = min(duration, self.MAX_ACTION_DURATION)
+                        arguments["duration"] = duration
                     else:
-                        duration = float(requested_duration)
-                        if not math.isfinite(duration) or duration <= 0:
-                            raise ValueError("Movement duration must be finite and positive.")
-                        duration = min(duration, self.MAX_ACTION_DURATION)
-                    arguments["duration"] = duration
+                        steps = arguments.get("steps")
+                        if not isinstance(steps, list) or not steps:
+                            raise ValueError("A movement sequence must contain at least one step.")
+                        if len(steps) > 32:
+                            raise ValueError("A movement sequence may contain at most 32 steps.")
+                        bounded_steps = []
+                        for index, step in enumerate(steps, 1):
+                            if not isinstance(step, dict):
+                                raise ValueError(f"Movement step {index} must be an object.")
+                            linear = float(step.get("linear", 0.0))
+                            angular = float(step.get("angular", 0.0))
+                            duration = float(step.get("duration", 0.0))
+                            if not all(math.isfinite(value) for value in (linear, angular, duration)):
+                                raise ValueError(f"Movement step {index} values must be finite.")
+                            if duration <= 0:
+                                raise ValueError(f"Movement step {index} duration must be positive.")
+                            bounded_steps.append({
+                                "linear": max(-1.0, min(1.0, linear)),
+                                "angular": max(-1.0, min(1.0, angular)),
+                                "duration": min(duration, self.MAX_ACTION_DURATION),
+                            })
+                        arguments["steps"] = bounded_steps
                 except (TypeError, ValueError) as error:
                     return {"success": False, "tool": name, "error": str(error)}, visual_observed
 
@@ -978,8 +1002,10 @@ class AutonomousTaskRunner:
                         self._status["last_tool"] = name
                         self._status["decisions"] += 1
                         self._status["state"] = (
-                            "acting" if name in ("move_robot", "drive_toward_target")
-                            else "observing"
+                            "acting" if name in (
+                                "move_robot", "execute_movement_sequence",
+                                "drive_toward_target"
+                            ) else "observing"
                         )
                         self._status["message"] = (
                             f"AI used {name}: "
