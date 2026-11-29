@@ -9,7 +9,8 @@ OBSERVATION_DELAY = 0.08
 TARGET_LOST_GRACE = 1.0
 TARGET_LOSS_MOTION_GRACE = 0.25
 MAX_LINEAR_SPEED = 1.0
-MAX_ANGULAR_SPEED = 0.25
+MAX_ANGULAR_SPEED = 0.50
+SEARCH_DURATION = 8.0
 STEERING_GAIN = 0.9
 STEERING_SMOOTHING = 0.35
 STEERING_DEADBAND = 0.04
@@ -282,12 +283,69 @@ class NavigationController:
 
         return self._command_move(linear_speed, angular, generation)
 
+    def _search_for_target(self, target, width, height, generation, previous_box=None, previous_id=None):
+        """Rotate in place while checking fresh YOLOE frames for the requested target."""
+        self._set_status(
+            state="searching",
+            message=f"Searching in place for {target}."
+        )
+        self._stop_motion(generation=generation)
+
+        direction = 1.0
+        if previous_box is not None:
+            x1, _, x2, _ = [float(value) for value in previous_box]
+            last_center_x = ((x1 + x2) / 2.0) / max(1, width)
+            direction = 1.0 if last_center_x < 0.5 else -1.0
+
+        deadline = time.monotonic() + SEARCH_DURATION
+        while (
+            time.monotonic() < deadline
+            and not self._cancel.is_set()
+            and generation == self._generation
+        ):
+            camera_status = self.perception.get_status()
+            frame_age = camera_status.get("frame_age_seconds")
+            detection_age = camera_status.get("fast_detection_age_seconds")
+            if (
+                not camera_status.get("running")
+                or frame_age is None
+                or frame_age > 1.5
+                or detection_age is None
+                or detection_age > 1.0
+            ):
+                self._stop_motion(generation=generation)
+                raise RuntimeError(
+                    "Search stopped because camera or YOLOE observations became stale "
+                    f"(camera={frame_age!r}s, detection={detection_age!r}s)."
+                )
+
+            candidate = self._find_target(
+                target, width, height,
+                previous_box=previous_box,
+                previous_id=previous_id
+            )
+            if candidate is not None:
+                self._stop_motion(generation=generation)
+                print(
+                    f"[NAV] Search reacquired '{candidate.get('label', target)}' "
+                    f"(track {candidate.get('id')}).",
+                    flush=True
+                )
+                return candidate
+
+            if not self._command_move(0.0, direction * MAX_ANGULAR_SPEED, generation):
+                return None
+            time.sleep(OBSERVATION_DELAY)
+
+        self._stop_motion(generation=generation)
+        return None
+
     def navigate(self, target, behavior="approach", max_steps=None, stop_area_ratio=None):
         target = str(target).strip()
         behavior = str(behavior).strip().lower()
         if not target:
             return {"success": False, "message": "Navigation target is empty."}
-        if behavior not in ("approach", "follow"):
+        if behavior not in ("approach", "follow", "search"):
             return {"success": False, "message": "Behavior must be approach or follow."}
         if stop_area_ratio is not None:
             try:
@@ -370,8 +428,8 @@ class NavigationController:
                 status = self.get_status()
                 final_state = status.get("state")
                 if final_state not in (
-                    "arrived", "stopped", "target_lost", "target_not_found",
-                    "error", "limit_reached"
+                    "arrived", "stopped", "target_found", "target_lost",
+                    "target_not_found", "error", "limit_reached"
                 ):
                     final_state = "completed"
                 self._set_status(active=False, state=final_state)
@@ -414,11 +472,17 @@ class NavigationController:
         if self._cancel.is_set() or generation != self._generation:
             return
         if target_object is None:
-            self._set_status(
-                state="target_not_found",
-                message=f"YOLOE did not detect {target}."
+            target_object = self._search_for_target(
+                target, width, height, generation
             )
-            return
+            if self._cancel.is_set() or generation != self._generation:
+                return
+            if target_object is None:
+                self._set_status(
+                    state="target_not_found",
+                    message=f"Could not find {target} after an in-place visual search."
+                )
+                return
 
         # This session ID is local to navigation. The actual per-frame object
         # identity comes from YOLOE's ByteTrack ID and is refreshed every frame.
@@ -444,6 +508,20 @@ class NavigationController:
             f"[NAV] Acquired '{target_object.get('label', target)}' "
             f"with YOLOE + ByteTrack (track {target_object.get('id')})."
         )
+
+        if behavior == "search":
+            self._stop_motion(generation=generation)
+            self._set_status(
+                state="target_found",
+                message=f"Found {target_object.get('label', target)}. Motors are stopped.",
+                detected_target={
+                    "label": target_object.get("label", target),
+                    "confidence": float(target_object.get("confidence", 0.0)),
+                    "box": [float(value) for value in target_object.get("box", [])],
+                    "track_id": target_object.get("id"),
+                }
+            )
+            return
 
         while not self._cancel.is_set() and generation == self._generation:
             camera_status = self.perception.get_status()
@@ -511,21 +589,47 @@ class NavigationController:
                     if lost_for >= TARGET_LOSS_MOTION_GRACE:
                         self._stop_motion(generation=generation)
                     if lost_for >= TARGET_LOST_GRACE:
-                        self._set_status(
-                            state="searching",
-                            message=f"Target {target} is not currently detected; waiting for YOLOE to reacquire it."
+                        candidate = self._search_for_target(
+                            target,
+                            width,
+                            height,
+                            generation,
+                            previous_box=target_object.get("box"),
+                            previous_id=target_object.get("id")
                         )
-                    if (
-                        behavior == "approach"
-                        and lost_for >= TARGET_LOST_GRACE
-                    ):
+                        if self._cancel.is_set() or generation != self._generation:
+                            return
+                        if candidate is None:
+                            self._set_status(
+                                state="target_lost",
+                                message=f"Could not find {target} after searching in place; navigation stopped."
+                            )
+                            return
+                        candidate["_tracking_id"] = target_id
+                        candidate["_tracking_query"] = target
+                        if not self.perception.start_tracking(candidate):
+                            self._set_status(
+                                state="target_lost",
+                                message=f"Found {target}, but ByteTrack could not resume its tracking session."
+                            )
+                            return
+                        target_object = candidate
+                        tracked = candidate
+                        last_seen = time.monotonic()
                         self._set_status(
-                            state="target_lost",
-                            message=f"Could not reacquire {target}; approach stopped."
+                            state="tracking",
+                            message=f"Reacquired {candidate.get('label', target)}; resuming navigation.",
+                            perception_source="yoloe_bytetrack",
+                            target_id=target_id
                         )
-                        return
-                    time.sleep(OBSERVATION_DELAY)
-                    continue
+                        print(
+                            f"[NAV] Resumed tracking after search "
+                            f"(track {candidate.get('id')}).",
+                            flush=True
+                        )
+                    else:
+                        time.sleep(OBSERVATION_DELAY)
+                        continue
 
             last_seen = now
             target_object = self._normalize_detection(tracked, width, height)
@@ -624,6 +728,29 @@ class NavigationTools:
             handler=self.drive_toward_target
         )
         registry.register(
+            name="search_for_target",
+            description=(
+                "Search for a named visual target using YOLOE + ByteTrack. The robot "
+                "rotates in place for up to eight seconds while checking fresh camera "
+                "detections, stops immediately when the target is found, and returns "
+                "the detected label, bounding box, confidence, and track ID. It never "
+                "drives forward during this search. Use this when a target is not "
+                "currently visible or has been lost; after it is found, choose the "
+                "appropriate next perception or movement action."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "The object or visual target to search for."
+                    }
+                },
+                "required": ["target"]
+            },
+            handler=self.search_for_target
+        )
+        registry.register(
             name="get_navigation_status",
             description="Get the current state, target, and result of visual target navigation.",
             parameters={"type": "object", "properties": {}, "required": []},
@@ -659,6 +786,9 @@ class NavigationTools:
             behavior="follow" if maintain_target else "approach",
             stop_area_ratio=stop_area_ratio
         )
+
+    def search_for_target(self, target):
+        return self.controller.navigate(target=target, behavior="search")
 
     def get_status(self):
         return self.controller.get_status()
