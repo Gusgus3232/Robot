@@ -28,7 +28,6 @@ class AutonomousTaskRunner:
     MAX_ACTION_DURATION = 1.0
     CAMERA_MAX_AGE = 1.5
     MAX_TOOL_CALLS_PER_DECISION = 4
-    PLANNER_NAVIGATION_FALLBACK_DELAY = 5.0
 
     def __init__(self, provider, registry, perception):
         self.provider = provider
@@ -200,41 +199,7 @@ class AutonomousTaskRunner:
             and age <= self.CAMERA_MAX_AGE
         ), status
 
-    @staticmethod
-    def _navigation_request_from_goal(goal):
-        text = str(goal).strip().lower()
-        # Compound constraints need the full planner; only fast-path a single,
-        # unambiguous target-navigation intent.
-        if re.search(r"\b(and|but|while|without|then|after|before)\b", text):
-            return None
-        patterns = (
-            # Natural-language proximity requests are the same general
-            # target-approach capability as "approach" or "drive toward".
-            # Resolve the target phrase here so a simple navigation goal does
-            # not wait for an LLM tool-call round trip before moving.
-            (r"\b(?:get|move|come|draw)\s+(?:a\s+)?(?:little\s+)?closer\s+to\s+(?:the|a|an)\s+(.+)$", False),
-            (r"\b(?:get|move|come|draw)\s+(?:a\s+)?(?:little\s+)?closer\s+to\s+(.+)$", False),
-            (r"\b(?:follow|track|stay\s+with)\s+(?:the|a|an)\s+(.+)$", True),
-            (r"\b(?:follow|track|stay\s+with)\s+(.+)$", True),
-            (r"\b(?:drive|go|move|navigate|head)\s+(?:over\s+)?(?:to|towards?)\s+(?:the|a|an)\s+(.+)$", False),
-            (r"\b(?:drive|go|move|navigate|head)\s+(?:over\s+)?(?:to|towards?)\s+(.+)$", False),
-            (r"\bapproach\s+(?:the|a|an)\s+(.+)$", False),
-            (r"\bapproach\s+(.+)$", False),
-        )
-        for pattern, maintain_target in patterns:
-            match = re.search(pattern, text)
-            if match:
-                target = re.sub(r"[.!?,;]+$", "", match.group(1)).strip()
-                target = re.sub(r"\s+(?:please|now)$", "", target).strip()
-                if target:
-                    return {
-                        "target": target,
-                        "maintain_target": maintain_target,
-                        "stop_area_ratio": 0.30 if maintain_target else 0.12,
-                    }
-        return None
-
-    def _request_planner(self, messages, schemas, goal, generation):
+    def _request_planner(self, messages, schemas, generation):
         """Run a planner request while reporting progress and preserving navigation."""
         result_queue = queue.Queue(maxsize=1)
         started_at = time.monotonic()
@@ -269,16 +234,12 @@ class AutonomousTaskRunner:
             daemon=True,
         ).start()
 
-        fallback_request = self._navigation_request_from_goal(goal)
-        fallback_result = None
-        fallback_attempted = False
         last_heartbeat = started_at
-
         while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
             try:
                 succeeded, payload = result_queue.get(timeout=0.10)
                 if succeeded:
-                    return payload, fallback_result
+                    return payload
                 raise payload
             except queue.Empty:
                 elapsed = time.monotonic() - started_at
@@ -289,35 +250,7 @@ class AutonomousTaskRunner:
                         flush=True,
                     )
                     last_heartbeat = time.monotonic()
-                if (
-                    fallback_request is not None
-                    and not fallback_attempted
-                    and elapsed >= self.PLANNER_NAVIGATION_FALLBACK_DELAY
-                    and "drive_toward_target" in self.registry.list_tools()
-                ):
-                    fallback_attempted = True
-                    print(
-                        "[AUTONOMY] Planner is still responding; starting the user's "
-                        f"explicit visual-navigation goal as a background fallback: {fallback_request}",
-                        flush=True,
-                    )
-                    fallback_result = self.registry.execute(
-                        "drive_toward_target", fallback_request
-                    )
-                    print(
-                        f"[AUTONOMY] Background navigation fallback result: {fallback_result}",
-                        flush=True,
-                    )
-                    if self._tool_succeeded(fallback_result):
-                        self._set_status(
-                            state="acting",
-                            message=(
-                                "Visual navigation is running while the AI planner "
-                                "continues evaluating the goal."
-                            ),
-                        )
-
-        return None, fallback_result
+        return None
 
     @staticmethod
     def _decode_arguments(tool_call):
@@ -584,7 +517,6 @@ class AutonomousTaskRunner:
         navigation_requested = False
         search_requested = False
         movement_sequence_requested = False
-        navigation_fast_path_attempted = False
         initial_observation_done = False
 
         try:
@@ -622,42 +554,6 @@ class AutonomousTaskRunner:
                             "you need using the available tools."
                         ),
                     })
-
-                # A plainly stated follow/approach/drive-to target already maps
-                # unambiguously to the closed-loop navigation adapter. Start it now,
-                # without waiting for an LLM planner round-trip. Ambiguous or compound
-                # goals still go through the full AI planner below.
-                if not navigation_fast_path_attempted:
-                    navigation_fast_path_attempted = True
-                    direct_navigation = self._navigation_request_from_goal(goal)
-                    if (
-                        direct_navigation is not None
-                        and "drive_toward_target" in self.registry.list_tools()
-                    ):
-                        print(
-                            "[AUTONOMY] Fast-pathing explicit target navigation "
-                            f"without an initial planner request: {direct_navigation}",
-                            flush=True,
-                        )
-                        fast_result = self.registry.execute(
-                            "drive_toward_target", direct_navigation
-                        )
-                        if self._tool_succeeded(fast_result):
-                            navigation_requested = True
-                            self._set_status(
-                                state="acting",
-                                message=(
-                                    "Starting visual navigation immediately; the "
-                                    "planner is not on the motor-command critical path."
-                                ),
-                                last_tool="drive_toward_target",
-                            )
-                        else:
-                            print(
-                                "[AUTONOMY] Direct navigation fast path could not start; "
-                                f"falling back to AI planning: {fast_result}",
-                                flush=True,
-                            )
 
                 # Once the closed-loop navigation adapter has accepted a goal,
                 # let it own continuous steering. Do not ask the language model to
@@ -813,11 +709,9 @@ class AutonomousTaskRunner:
                 self._set_status(state="thinking", message="AI evaluating the latest observations.")
                 try:
                     print(f"[AUTONOMY] Requesting planner decision {self._status.get('decisions', 0) + 1}; tool schemas={len(schemas)}", flush=True)
-                    response, fallback_result = self._request_planner(
-                        messages, schemas, goal, generation
+                    response = self._request_planner(
+                        messages, schemas, generation
                     )
-                    if fallback_result is not None:
-                        navigation_requested = self._tool_succeeded(fallback_result)
                     if response is None:
                         break
                     print(
@@ -992,13 +886,6 @@ class AutonomousTaskRunner:
                         "return TASK_ABORT: with the specific reason. Only return "
                         "TASK_COMPLETE: when the requested outcome is verified."
                     )
-                    if fallback_result is not None:
-                        follow_up += (
-                            " Runtime note: visual navigation was started while your "
-                            "planner response was pending. Result: "
-                            + json.dumps(fallback_result, ensure_ascii=False)
-                            + ". You may monitor it, stop it, or take over with another strategy."
-                        )
                     messages.append({"role": "user", "content": follow_up})
                     if idle_decisions >= 3:
                         self._stop_if_current(generation)
@@ -1109,17 +996,6 @@ class AutonomousTaskRunner:
                                     message="Repeated tool failures; robot stopped for safety.",
                                 )
                             return
-
-                if fallback_result is not None:
-                    messages.append({
-                        "role": "user",
-                        "content": (
-                            "Runtime note: visual navigation was started while this "
-                            "planner response was pending. Result: "
-                            + json.dumps(fallback_result, ensure_ascii=False)
-                            + ". You may monitor it, stop it, or take over with another strategy."
-                        ),
-                    })
 
                 # Keep recent action/observation context without allowing an
                 # indefinite task to grow the local model context forever.
