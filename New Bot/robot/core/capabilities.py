@@ -218,6 +218,37 @@ class CapabilityAvailability:
         return result
 
 
+
+@dataclass(frozen=True)
+class SubsystemDescriptor:
+    """Inventory entry for a body subsystem, including absent subsystems."""
+
+    identifier: str
+    name: str
+    domain: str
+    description: str
+
+    def __post_init__(self):
+        if not isinstance(self.identifier, str) or not _IDENTIFIER.fullmatch(
+            self.identifier
+        ):
+            raise ValueError("Subsystem identifier must be a stable lowercase identifier.")
+        _non_empty_text(self.name, "Subsystem name")
+        _non_empty_text(self.domain, "Subsystem domain")
+        _non_empty_text(self.description, "Subsystem description")
+
+    def to_dict(self, availability):
+        if not isinstance(availability, CapabilityAvailability):
+            raise TypeError("Availability must be a CapabilityAvailability.")
+        return {
+            "id": self.identifier,
+            "name": self.name,
+            "domain": self.domain,
+            "description": self.description,
+            "availability": availability.to_dict(),
+        }
+
+
 @dataclass(frozen=True)
 class CapabilityDescriptor:
     """Goal-independent description of one body or sensing affordance."""
@@ -323,6 +354,7 @@ class CapabilityRegistry:
 
     def __init__(self):
         self._entries = {}
+        self._subsystems = {}
 
     def register(
         self,
@@ -356,6 +388,38 @@ class CapabilityRegistry:
             availability,
         )
 
+    def register_subsystem(
+        self,
+        descriptor: SubsystemDescriptor,
+        availability_provider: Optional[Callable[[], CapabilityAvailability]] = None,
+        availability: Optional[CapabilityAvailability] = None,
+    ):
+        if not isinstance(descriptor, SubsystemDescriptor):
+            raise TypeError("descriptor must be a SubsystemDescriptor.")
+        if descriptor.identifier in self._subsystems:
+            raise ValueError(
+                f"Subsystem '{descriptor.identifier}' is already registered."
+            )
+        if availability_provider is not None and not callable(availability_provider):
+            raise TypeError("Availability provider must be callable.")
+        if availability is not None and not isinstance(
+            availability, CapabilityAvailability
+        ):
+            raise TypeError("availability must be a CapabilityAvailability.")
+        if availability_provider is not None and availability is not None:
+            raise ValueError(
+                "Provide either a live availability provider or a fixed availability."
+            )
+        if availability is None and availability_provider is None:
+            availability = CapabilityAvailability(
+                "unknown", "No live availability check is registered."
+            )
+        self._subsystems[descriptor.identifier] = (
+            descriptor,
+            availability_provider,
+            availability,
+        )
+
     def _availability_for(self, provider, fixed):
         if provider is None:
             return fixed
@@ -380,8 +444,15 @@ class CapabilityRegistry:
             capabilities.append(
                 descriptor.to_dict(self._availability_for(provider, fixed))
             )
+        subsystems = []
+        for identifier in sorted(self._subsystems):
+            descriptor, provider, fixed = self._subsystems[identifier]
+            subsystems.append(
+                descriptor.to_dict(self._availability_for(provider, fixed))
+            )
         return {
             "schema_version": 1,
+            "subsystems": subsystems,
             "capabilities": capabilities,
         }
 
