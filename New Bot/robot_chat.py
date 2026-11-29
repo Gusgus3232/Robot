@@ -7,6 +7,9 @@ from intelligence.conversation import RobotConversation
 from robot.tools.registry import ToolRegistry
 from robot.core.capabilities import (
     CapabilityAvailability,
+    CapabilityDescriptor,
+    CapabilityFeedback,
+    CapabilityOutput,
     CapabilityRegistry,
     SubsystemDescriptor,
 )
@@ -55,6 +58,103 @@ def _register_manipulation_subsystem(capabilities):
             "unavailable",
             "The active robot_chat runtime does not instantiate an arm, gripper, or end-effector controller.",
         ),
+    )
+
+
+def _voice_capability_availability(voice_input):
+    try:
+        status = voice_input.get_status()
+    except Exception as error:
+        return CapabilityAvailability(
+            "unknown",
+            f"Speech-input status could not be read: {type(error).__name__}: {error}",
+        )
+
+    if not status.get("configured"):
+        return CapabilityAvailability(
+            "unavailable", "No IP Webcam audio URL is configured."
+        )
+    if not status.get("ffmpeg_available"):
+        return CapabilityAvailability(
+            "unavailable", "FFmpeg is not available on PATH."
+        )
+    if not status.get("vosk_available"):
+        return CapabilityAvailability(
+            "unavailable", "The Vosk speech-recognition package is unavailable."
+        )
+    if not status.get("listener_running"):
+        return CapabilityAvailability(
+            "unavailable", "The speech-input listener has not been started."
+        )
+    if status.get("stream_process_running"):
+        return CapabilityAvailability("available")
+    return CapabilityAvailability(
+        "unknown",
+        "The listener is active but the audio stream process is starting or reconnecting.",
+    )
+
+
+def _register_voice_capability(capabilities, voice_input):
+    availability = lambda: _voice_capability_availability(voice_input)
+    capabilities.register(
+        CapabilityDescriptor(
+            identifier="audio.speech_input",
+            name="External speech input",
+            kind="sensor",
+            domain="audio",
+            description=(
+                "Transcribe spoken input from the configured IP Webcam audio "
+                "stream using the local Vosk recognizer and deliver recognized "
+                "text to the conversation interface."
+            ),
+            inputs=(),
+            outputs=(
+                CapabilityOutput(
+                    "recognized_text",
+                    "string",
+                    "Speech transcript emitted to the conversation callback.",
+                ),
+            ),
+            preconditions=(
+                "An IP Webcam audio URL is configured.",
+                "FFmpeg and the Vosk package are available.",
+                "The speech listener and its audio stream process are running.",
+            ),
+            constraints=(
+                "The current recognizer uses the configured English Vosk model and wake phrase.",
+                "This interface transcribes speech; it does not classify arbitrary environmental sounds.",
+                "The interface does not identify the speaker.",
+            ),
+            possible_effects=(
+                "May emit recognized speech text to the conversation input callback.",
+            ),
+            feedback=(
+                CapabilityFeedback(
+                    name="speech_transcript",
+                    description="Text recognized from the external microphone stream.",
+                    evidence_kind="derived_observation",
+                    supports=("Provides the words the speech recognizer interpreted from an audio segment.",),
+                    limitations=(
+                        "Speech recognition can omit, substitute, or mishear words.",
+                        "A transcript does not prove speaker identity, intent, or that every spoken word was captured.",
+                    ),
+                ),
+            ),
+            implementation_ref="IpWebcamVoiceInput._stream_session",
+        ),
+        availability_provider=availability,
+    )
+    capabilities.register_subsystem(
+        SubsystemDescriptor(
+            identifier="audio_input",
+            name="External IP Webcam microphone",
+            domain="audio",
+            description=(
+                "Speech input is received from an external IP Webcam audio "
+                "stream; it is not a microphone integrated directly into the base."
+            ),
+        ),
+        availability_provider=availability,
     )
 
 
@@ -109,6 +209,13 @@ def build_robot():
         )
         autonomy.register_tools(registry)
 
+        voice_input = IpWebcamVoiceInput(
+            audio_url=CAMERA_AUDIO_URL,
+            model_path=VOICE_MODEL_PATH,
+            wake_phrase=VOICE_WAKE_PHRASE,
+        )
+        _register_voice_capability(capabilities, voice_input)
+
         agent = RobotAgent(
             provider=provider,
             tool_registry=registry,
@@ -117,11 +224,6 @@ def build_robot():
             body_capabilities=capabilities,
         )
 
-        voice_input = IpWebcamVoiceInput(
-            audio_url=CAMERA_AUDIO_URL,
-            model_path=VOICE_MODEL_PATH,
-            wake_phrase=VOICE_WAKE_PHRASE,
-        )
         conversation = RobotConversation(agent, voice_input=voice_input)
 
         print("\nAutonomous Robot initialized.")
