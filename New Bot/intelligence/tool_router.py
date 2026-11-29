@@ -30,6 +30,8 @@ class ToolRouter:
 
         scene_patterns = (
             r"\bdescribe what you see\b",
+            r"\btell me what you see\b",
+            r"\bdescribe it(?: to me)?\b",
             r"\bwhat do you see\b",
             r"\bwhat can you see\b",
             r"\bwhat(?:'s| is) in front of you\b",
