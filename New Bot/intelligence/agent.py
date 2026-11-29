@@ -144,7 +144,11 @@ class RobotAgent:
             tool_name, arguments = perception
             print(f"[Agent] Executing deterministic perception: {tool_name}")
             result = self.tools.execute(tool_name, arguments)
-            print(f"[Agent] Tool result: {result}")
+            print(
+                "[Agent] Perception completed successfully."
+                if result.get("success")
+                else f"[Agent] Perception failed: {result.get('error', 'unknown error')}"
+            )
             message = self._perception_response(user_text, tool_name, result)
             return self._record_tool_result(user_text, result, message)
 
