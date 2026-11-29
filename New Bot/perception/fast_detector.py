@@ -1,5 +1,8 @@
+import hashlib
 import os
+import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 import cv2
@@ -14,6 +17,14 @@ class FastPerception:
 
     MODEL_NAME = "yoloe-26s-seg.pt"
     PROMPT_PROFILE_NAME = "robot_everyday_objects.npz"
+    TEXT_ENCODER_NAME = "mobileclip2_b.ts"
+    TEXT_ENCODER_URL = (
+        "https://github.com/ultralytics/assets/releases/download/"
+        "v8.4.0/mobileclip2_b.ts"
+    )
+    TEXT_ENCODER_SHA256 = (
+        "35d7f213e4d75f38514e4656ad3cb91158bd33e3805d8ac349f23b186f66982f"
+    )
 
     # Canonical labels deliberately avoid near-duplicate synonyms. YOLOE's
     # text-prompted checkpoint returns these exact names, rather than choosing
@@ -67,6 +78,7 @@ class FastPerception:
             model_dir = model_path.parent
 
         self.model_path = model_path
+        self.model_dir = model_dir
         self.prompt_profile_path = model_dir / self.PROMPT_PROFILE_NAME
         self.device = 0 if torch.cuda.is_available() else "cpu"
         self.device_name = "CPU"
@@ -120,6 +132,61 @@ class FastPerception:
         )
         print("ByteTrack ready.")
 
+    def _ensure_text_encoder(self):
+        """Download MobileCLIP2 into the writable per-user model cache."""
+        encoder_path = self.model_dir / self.TEXT_ENCODER_NAME
+        if encoder_path.is_file():
+            if encoder_path.stat().st_size > 200_000_000:
+                return encoder_path
+            print("[YOLOE] Removing incomplete MobileCLIP2 encoder file.")
+            encoder_path.unlink()
+
+        print(
+            "[YOLOE] Downloading the 242 MB MobileCLIP2 text encoder "
+            f"to {encoder_path}. This is a one-time setup."
+        )
+        temporary_path = None
+        digest = hashlib.sha256()
+        try:
+            request = urllib.request.Request(
+                self.TEXT_ENCODER_URL,
+                headers={"User-Agent": "AutonomousRobot/1.0"}
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    prefix=".mobileclip2-",
+                    suffix=".part",
+                    dir=str(self.model_dir),
+                    delete=False
+                ) as temporary_file:
+                    temporary_path = Path(temporary_file.name)
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        temporary_file.write(chunk)
+                        digest.update(chunk)
+
+            actual_hash = digest.hexdigest()
+            if actual_hash != self.TEXT_ENCODER_SHA256:
+                raise RuntimeError(
+                    "MobileCLIP2 download checksum mismatch; "
+                    "the incomplete file was discarded."
+                )
+
+            os.replace(temporary_path, encoder_path)
+            temporary_path = None
+            print("[YOLOE] MobileCLIP2 text encoder downloaded and verified.")
+            return encoder_path
+        except Exception:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+
     def _configure_prompts(self):
         """Load cached text embeddings, generating them once on first run."""
         if self.prompt_profile_path.is_file():
@@ -136,11 +203,20 @@ class FastPerception:
                     f"({error}); rebuilding it."
                 )
 
-        print(
-            "[YOLOE] Encoding everyday-object vocabulary. The first run may "
-            "download the MobileCLIP2 text encoder."
-        )
-        self.model.set_classes(self.CLASS_NAMES)
+        print("[YOLOE] Preparing everyday-object text prompts.")
+        self._ensure_text_encoder()
+
+        # Ultralytics currently looks for mobileclip2_b.ts in the process
+        # working directory. Temporarily use our writable model cache so its
+        # loader finds the verified file instead of writing a .part file into
+        # a potentially protected project/launch directory.
+        original_cwd = Path.cwd()
+        try:
+            os.chdir(self.model_dir)
+            self.model.set_classes(self.CLASS_NAMES)
+        finally:
+            os.chdir(original_cwd)
+
         try:
             self.model.save_prompt_embeddings(str(self.prompt_profile_path))
             print(f"[YOLOE] Saved reusable text prompts: {self.prompt_profile_path}")
