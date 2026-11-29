@@ -144,6 +144,25 @@ class CapabilityModelTests(unittest.TestCase):
                 limitations=(),
             )
 
+    def test_descriptor_rejects_unknown_interaction_mode(self):
+        descriptor = make_descriptor()
+        with self.assertRaises(ValueError):
+            CapabilityDescriptor(
+                identifier="test.bad_mode",
+                name=descriptor.name,
+                kind=descriptor.kind,
+                interaction_mode="unknown",
+                domain=descriptor.domain,
+                description=descriptor.description,
+                inputs=descriptor.inputs,
+                outputs=descriptor.outputs,
+                preconditions=descriptor.preconditions,
+                constraints=descriptor.constraints,
+                possible_effects=descriptor.possible_effects,
+                feedback=descriptor.feedback,
+                implementation_ref=descriptor.implementation_ref,
+            )
+
     def test_descriptor_rejects_duplicate_input_names(self):
         first = CapabilityInput("x", "number", "First input.")
         second = CapabilityInput("x", "number", "Second input.")
