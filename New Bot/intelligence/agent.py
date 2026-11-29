@@ -19,10 +19,17 @@ class RobotAgent:
         self.messages = [{
             "role": "system",
             "content": (
-                "You are the AI interface to a REAL, physical mobile robot. This is "
-                "not a simulator, roleplay, fictional scene, or text-only assistant. "
-                "The robot has physical motors and a live camera, but it can only "
-                "perform capabilities exposed by its registered tools. "
+                "You are the AI interface to a physical robot. Do not assume any "
+                "particular sensor, actuator, motor layout, or peripheral exists. "
+                "The authoritative hardware inventory is supplied dynamically in "
+                "this system message on every turn. Treat it as the only source of "
+                "truth about the robot's body. Mention only hardware and capabilities "
+                "explicitly present in that inventory. If a device or specification "
+                "is absent, say it is unknown or not registered; never fill gaps from "
+                "common robot designs, prior conversations, assumptions, or model "
+                "knowledge. Availability must be respected: unavailable means not "
+                "usable, unknown means not verified, and available means only the "
+                "specific registered interface reports available. "
                 "For every request that asks the robot to physically do something, "
                 "you MUST use the appropriate real tool or start the persistent "
                 "autonomous task planner. Never merely describe what you would do, "
@@ -44,6 +51,22 @@ class RobotAgent:
                 "in actual tool results and sensor observations. If uncertain, say so."
             )
         }]
+        self._base_system_prompt = self.messages[0]["content"]
+
+    def _refresh_body_inventory_context(self):
+        """Refresh model grounding from the live, authoritative body registry."""
+        inventory = self.get_body_capability_catalog()
+        self.messages[0]["content"] = (
+            self._base_system_prompt
+            + "\\n\\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\\n"
+            + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
+            + "\\n\\nInventory interpretation rules: only listed devices and "
+              "capabilities are established. Unlisted hardware is unknown/not "
+              "registered. Never infer motors, sensors, LIDAR, ultrasonic sensors, "
+              "IMU, speakers, LEDs, or other peripherals. Report each capability's "
+              "current availability state and reason exactly. Do not claim a camera "
+              "is live unless its current availability is available."
+        )
 
     def get_body_capability_catalog(self):
         """Return the current machine-readable description of the robot body."""
@@ -150,6 +173,7 @@ class RobotAgent:
         return "In my last camera observation, " + observation["summary"].rstrip(".") + "."
 
     def run(self, user_text):
+        self._refresh_body_inventory_context()
         cached_observation = self._cached_perception_followup(user_text)
         if cached_observation:
             return self._record_tool_result(user_text, {}, cached_observation)
