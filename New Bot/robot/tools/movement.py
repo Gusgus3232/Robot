@@ -55,6 +55,7 @@ class MovementTools:
                 identifier="locomotion.differential_drive",
                 name="Differential-drive base motion",
                 kind="actuator",
+                interaction_mode="command",
                 domain="locomotion",
                 description=(
                     "Apply normalized forward/reverse and yaw commands to the "
@@ -196,6 +197,7 @@ class MovementTools:
                 identifier="state_feedback.motion_controller",
                 name="Read motion-controller state",
                 kind="state_feedback",
+                interaction_mode="query",
                 domain="locomotion",
                 description=(
                     "Read the shared motion controller's task state and the "
