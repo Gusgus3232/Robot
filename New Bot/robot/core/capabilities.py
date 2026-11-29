@@ -106,6 +106,7 @@ class CapabilityOutput:
     description: str
     unit: Optional[str] = None
     nullable: bool = False
+    required: bool = True
     item_type: Optional[str] = None
     properties: tuple = ()
 
@@ -116,6 +117,8 @@ class CapabilityOutput:
             raise ValueError(f"Unsupported output type {self.value_type!r}.")
         if not isinstance(self.nullable, bool):
             raise TypeError("Output nullable flag must be boolean.")
+        if not isinstance(self.required, bool):
+            raise TypeError("Output required flag must be boolean.")
         if self.unit is not None:
             _non_empty_text(self.unit, "Output unit")
         if not isinstance(self.properties, tuple):
@@ -142,6 +145,7 @@ class CapabilityOutput:
             "type": self.value_type,
             "description": self.description,
             "nullable": self.nullable,
+            "required": self.required,
         }
         if self.unit is not None:
             result["unit"] = self.unit
