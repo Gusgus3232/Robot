@@ -329,7 +329,9 @@ def _register_visual_capabilities(capability_registry, runtime):
             ),
             inputs=(),
             outputs=(
-                CapabilityOutput("connected", "boolean", "Whether the camera transport reports connected."),
+                CapabilityOutput("connected", "boolean", "Whether the camera transport is connected and a fresh frame is arriving."),
+                CapabilityOutput("transport_connected", "boolean", "Whether the underlying camera transport is open, independent of frame freshness."),
+                CapabilityOutput("frame_fresh", "boolean", "Whether the latest captured frame is within the runtime freshness threshold."),
                 CapabilityOutput("running", "boolean", "Whether the perception runtime is running."),
                 CapabilityOutput("has_frame", "boolean", "Whether a camera frame is currently available."),
                 CapabilityOutput("frame_age_seconds", "number", "Age of the latest camera frame.", unit="seconds", nullable=True),
