@@ -38,12 +38,22 @@ The AI can select among these capabilities:
 - search_for_target — bounded in-place visual search; stops when the target is found
 
 The AI decides whether to inspect detections, track, search, approach, follow,
-hold position, or stop. The dedicated search_for_target tool rotates in place
-for up to eight seconds while checking fresh YOLOE detections; it stops as soon
-as the requested target is found and never drives forward while searching.
-The drive_toward_target controller also invokes this bounded search if the
-target is not initially visible or is lost during navigation. After a successful
-standalone search, the AI receives the detection and chooses the next action.
+hold position, or stop. Search is a configurable capability rather than a fixed
+spin: by default it uses a 14-second active-rotation budget, short rotation pulses,
+and a fresh post-stop YOLOE frame after each pulse. It reverses sweep direction
+periodically so it does not spend the entire search rotating one way. The AI can
+choose a 4-to-30-second active search budget and an initial direction of learned,
+left, or right. It never drives forward while searching.
+
+During tracking, navigation remembers the target's last horizontal image bearing
+and integrates its own commanded turns. When the same ByteTrack identity remains
+visible during a turn, it learns how that turn changes the target's image position.
+After a dropout, the predicted image bearing guides the initial reacquisition
+direction; the sweep then checks both directions. This is a relative, open-loop
+estimate based on commanded motion and visual observations, not measured heading
+or wheel odometry. The drive_toward_target controller uses the same adaptive
+search when the target is initially absent or is lost. After a standalone search,
+the AI receives the detection and chooses the next action.
 
 ## YOLOE + ByteTrack perception
 
@@ -54,8 +64,8 @@ Florence-2 fallback inference have been removed from the active perception
 pipeline.
 
 If a target drops out, the robot briefly tolerates missed detections, stops
-forward movement, and performs a bounded in-place search for up to eight
-seconds. It tries to reacquire the same object using its ByteTrack ID or the
+forward movement, and performs an adaptive, frame-stepped in-place search using the last-seen
+bearing and learned turn response when available. It tries to reacquire the same object using its ByteTrack ID or the
 last bounding-box overlap/position. It does not silently switch to a different
 same-class object when the candidate is spatially inconsistent. If YOLOE does
 not recognize an object after the search, navigation stops and reports failure
