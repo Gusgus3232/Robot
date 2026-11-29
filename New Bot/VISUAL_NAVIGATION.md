@@ -13,10 +13,15 @@ Commands such as:
 - "Go to the chair."
 - "Find the shoe and move closer."
 
-are handed to the autonomous task runner as natural-language goals. The runner
-keeps the task active and repeatedly asks the AI to observe, evaluate, and
-choose its next tool call until the goal is completed, safely abandoned, or
-cancelled.
+are handed to the autonomous task runner as natural-language goals. For a
+single, clear follow/approach/drive-to target, the runner immediately starts
+the existing closed-loop navigation adapter without waiting for an initial
+LLM planner request. This removes planner latency from the prompt-to-motor
+critical path. Compound or ambiguous goals still use the full AI planning
+loop, so the planner retains control when interpretation or tool choice is
+actually needed. Once the navigation adapter owns a clear target goal, it
+handles continuous steering and reacquisition directly; the planner is not
+repeatedly called while that controller is active.
 
 The AI can select among these capabilities:
 
