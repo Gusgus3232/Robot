@@ -208,6 +208,12 @@ class AutonomousTaskRunner:
         if re.search(r"\b(and|but|while|without|then|after|before)\b", text):
             return None
         patterns = (
+            # Natural-language proximity requests are the same general
+            # target-approach capability as "approach" or "drive toward".
+            # Resolve the target phrase here so a simple navigation goal does
+            # not wait for an LLM tool-call round trip before moving.
+            (r"\b(?:get|move|come|draw)\s+(?:a\s+)?(?:little\s+)?closer\s+to\s+(?:the|a|an)\s+(.+)$", False),
+            (r"\b(?:get|move|come|draw)\s+(?:a\s+)?(?:little\s+)?closer\s+to\s+(.+)$", False),
             (r"\b(?:follow|track|stay\s+with)\s+(?:the|a|an)\s+(.+)$", True),
             (r"\b(?:follow|track|stay\s+with)\s+(.+)$", True),
             (r"\b(?:drive|go|move|navigate|head)\s+(?:over\s+)?(?:to|towards?)\s+(?:the|a|an)\s+(.+)$", False),
