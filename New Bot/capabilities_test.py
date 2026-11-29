@@ -130,6 +130,9 @@ class CapabilityModelTests(unittest.TestCase):
                 domain="test",
                 description="Invalid descriptor.",
                 inputs=(first, second),
+                outputs=(
+                    CapabilityOutput("accepted", "boolean", "Whether the request was accepted."),
+                ),
                 preconditions=("Ready.",),
                 constraints=("Bounded.",),
                 possible_effects=("May act.",),
