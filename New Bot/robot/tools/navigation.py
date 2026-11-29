@@ -892,6 +892,14 @@ class NavigationTools:
                             "one-time approach and 0.30 when maintain_target is true. "
                             "This is a relative visual-size threshold, not a measured distance."
                         )
+                    },
+                    "search_effort_seconds": {
+                        "type": "number",
+                        "description": "Optional active rotation budget for initial acquisition or reacquisition, from 4 to 30 seconds."
+                    },
+                    "initial_search_direction": {
+                        "type": "string",
+                        "description": "Initial search direction: learned (default), left, or right."
                     }
                 },
                 "required": ["target"]
@@ -901,13 +909,13 @@ class NavigationTools:
         registry.register(
             name="search_for_target",
             description=(
-                "Start a background search for a named visual target using YOLOE + "
-                "ByteTrack. The robot rotates in place for up to eight seconds while "
-                "checking fresh camera detections, then stops. It never drives forward "
-                "during this search. Poll get_navigation_status for the final state; "
-                "when state is target_found, the result includes the detected label, "
-                "bounding box, confidence, and track ID. Use the detection to choose "
-                "the appropriate next perception or movement action."
+                "Start an adaptive in-place visual search for a named target. The robot "
+                "uses its last observed image bearing and its learned response to prior "
+                "turn commands when available, rotates in short pulses, alternates "
+                "direction, and evaluates each fresh YOLOE frame before moving again. "
+                "It never drives forward while searching. Choose the effort and initial "
+                "direction based on the goal; learned is the normal starting choice. "
+                "Poll get_navigation_status for the result."
             ),
             parameters={
                 "type": "object",
@@ -915,6 +923,14 @@ class NavigationTools:
                     "target": {
                         "type": "string",
                         "description": "The object or visual target to search for."
+                    },
+                    "search_effort_seconds": {
+                        "type": "number",
+                        "description": "Active rotation budget, 4 to 30 seconds. More effort means broader repeated sweeps; waiting for new detector frames adds time."
+                    },
+                    "initial_direction": {
+                        "type": "string",
+                        "description": "Initial sweep direction: learned (default), left, or right. Learned uses the last image bearing and observed response to prior turn commands."
                     }
                 },
                 "required": ["target"]
@@ -934,7 +950,11 @@ class NavigationTools:
             handler=self.stop
         )
 
-    def drive_toward_target(self, target, stop_area_ratio=None, maintain_target=False):
+    def drive_toward_target(
+        self, target, stop_area_ratio=None, maintain_target=False,
+        search_effort_seconds=SEARCH_ACTIVE_BUDGET,
+        initial_search_direction="learned"
+    ):
         current = self.controller.get_status()
         if current.get("active"):
             if str(current.get("target", "")).strip().lower() == str(target).strip().lower():
@@ -955,11 +975,21 @@ class NavigationTools:
         return self.controller.navigate(
             target=target,
             behavior="follow" if maintain_target else "approach",
-            stop_area_ratio=stop_area_ratio
+            stop_area_ratio=stop_area_ratio,
+            search_budget_seconds=search_effort_seconds,
+            initial_search_direction=initial_search_direction
         )
 
-    def search_for_target(self, target):
-        return self.controller.navigate(target=target, behavior="search")
+    def search_for_target(
+        self, target, search_effort_seconds=SEARCH_ACTIVE_BUDGET,
+        initial_direction="learned"
+    ):
+        return self.controller.navigate(
+            target=target,
+            behavior="search",
+            search_budget_seconds=search_effort_seconds,
+            initial_search_direction=initial_direction
+        )
 
     def get_status(self):
         return self.controller.get_status()
