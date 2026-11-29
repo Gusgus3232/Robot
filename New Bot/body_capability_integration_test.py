@@ -85,6 +85,14 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
                 "vision.query_objects",
             },
         )
+        self.assertEqual(
+            catalog["locomotion.differential_drive"]["interaction_mode"],
+            "command",
+        )
+        self.assertEqual(
+            catalog["vision.query_objects"]["interaction_mode"],
+            "query",
+        )
         self.assertNotIn("drive_toward_target", catalog)
         self.assertNotIn("manipulation.end_effector", catalog)
         subsystems = self.capabilities.snapshot()["subsystems"]
