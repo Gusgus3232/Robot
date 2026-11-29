@@ -249,8 +249,8 @@ class CapabilityAvailability:
             )
         if self.reason is not None:
             _non_empty_text(self.reason, "Availability reason")
-        if self.state == "unavailable" and not self.reason:
-            raise ValueError("Unavailable capabilities require a reason.")
+        if self.state in {"unavailable", "unknown"} and not self.reason:
+            raise ValueError("Unavailable or unknown capabilities require a reason.")
 
     def to_dict(self):
         result = {"state": self.state}
