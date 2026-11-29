@@ -1,5 +1,12 @@
 import threading
 
+from robot.core.capabilities import (
+    CapabilityAvailability,
+    CapabilityDescriptor,
+    CapabilityFeedback,
+    CapabilityInput,
+)
+
 
 def _visual_metrics(detection, fallback_frame=None):
     frame = detection.get("_tracking_frame")
@@ -173,8 +180,136 @@ class VisualTrackingTools:
         return {"success": True, "stopped_sessions": len(tracking_ids)}
 
 
-def register_perception_tools(registry, runtime):
+def _visual_capability_availability(runtime):
+    try:
+        status = runtime.get_status()
+    except Exception as error:
+        return CapabilityAvailability(
+            "unknown",
+            f"Perception status could not be read: {type(error).__name__}: {error}",
+        )
+
+    if status.get("running") is not True:
+        return CapabilityAvailability(
+            "unavailable", "The camera/perception runtime is not running."
+        )
+    if status.get("fast_model_ready") is not True:
+        detail = status.get("fast_model_error") or "YOLOE is not ready."
+        return CapabilityAvailability("unavailable", str(detail))
+
+    frame_age = status.get("frame_age_seconds")
+    detection_age = status.get("fast_detection_age_seconds")
+    if frame_age is None or frame_age > 1.5:
+        return CapabilityAvailability(
+            "unavailable", "The latest camera frame is missing or stale."
+        )
+    if detection_age is None or detection_age > 1.0:
+        return CapabilityAvailability(
+            "unavailable", "The latest YOLOE detection result is missing or stale."
+        )
+    return CapabilityAvailability("available")
+
+
+def _register_visual_capabilities(capability_registry, runtime):
+    if capability_registry is None:
+        return
+
+    availability = lambda: _visual_capability_availability(runtime)
+    detection_feedback = CapabilityFeedback(
+        name="object_detections",
+        description=(
+            "YOLOE object detections with labels, confidence, image-space boxes, "
+            "and available ByteTrack identities."
+        ),
+        evidence_kind="sensor_observation",
+        supports=(
+            "Reports objects the current detector recognizes in a recent camera frame.",
+            "Provides image-space location and apparent image area.",
+        ),
+        limitations=(
+            "Objects may be missed, misclassified, occluded, or assigned uncertain confidence.",
+            "Image-space boxes and apparent area do not provide metric distance or physical dimensions.",
+            "A detection does not establish that an object is reachable or safe to interact with.",
+        ),
+    )
+    frame_feedback = CapabilityFeedback(
+        name="camera_frame_freshness",
+        description="Camera runtime and frame-age metadata.",
+        evidence_kind="sensor_observation",
+        supports=("Reports whether the runtime is active and how old the latest frame is.",),
+        limitations=(
+            "Freshness does not guarantee that the image is correctly exposed, calibrated, or semantically understood.",
+        ),
+    )
+
+    capability_registry.register(
+        CapabilityDescriptor(
+            identifier="vision.query_objects",
+            name="Query visible objects",
+            kind="sensor",
+            domain="vision",
+            description=(
+                "Use the active camera and YOLOE detector to find objects matching "
+                "a supplied category or visual description."
+            ),
+            inputs=(
+                CapabilityInput(
+                    name="instruction",
+                    value_type="string",
+                    description="Object category or visual description to query in the current frame.",
+                ),
+            ),
+            preconditions=(
+                "The camera/perception runtime is running.",
+                "The YOLOE detector is ready and has produced a fresh result.",
+            ),
+            constraints=(
+                "Recognition is limited to categories and visual concepts supported by the configured detector.",
+                "Color filtering, when used, is an approximate image-pixel test within detected regions.",
+                "Returned coordinates are normalized image coordinates or image-space boxes, not world coordinates.",
+            ),
+            possible_effects=(
+                "Produces a detector-backed observation of matching visible objects.",
+                "May return no detections when the object is absent, occluded, outside the frame, or not recognized.",
+            ),
+            feedback=(detection_feedback, frame_feedback),
+            implementation_ref="PerceptionRuntime.inspect_visual_input",
+        ),
+        availability_provider=availability,
+    )
+
+    capability_registry.register(
+        CapabilityDescriptor(
+            identifier="vision.inventory_scene",
+            name="Inventory visible scene objects",
+            kind="sensor",
+            domain="vision",
+            description=(
+                "Read the labels and counts of objects detected in the current "
+                "camera scene using the configured YOLOE vocabulary."
+            ),
+            inputs=(),
+            preconditions=(
+                "The camera/perception runtime is running.",
+                "The YOLOE detector is ready and has produced a fresh result.",
+            ),
+            constraints=(
+                "This is a detector-backed object inventory, not a natural-language scene caption.",
+                "Only categories represented by the configured detector vocabulary can be reported.",
+            ),
+            possible_effects=(
+                "Produces a summary of currently detected object categories and counts.",
+            ),
+            feedback=(detection_feedback, frame_feedback),
+            implementation_ref="PerceptionRuntime.describe_scene",
+        ),
+        availability_provider=availability,
+    )
+
+
+def register_perception_tools(registry, runtime, capability_registry=None):
     tracking = VisualTrackingTools(runtime)
+    _register_visual_capabilities(capability_registry, runtime)
 
     registry.register(
         name="get_camera_status",
