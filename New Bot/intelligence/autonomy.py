@@ -449,9 +449,9 @@ class AutonomousTaskRunner:
                 "role": "user",
                 "content": (
                     "RECENT CONVERSATION CONTEXT (use only to resolve references "
-                    "and understand intent; it is not current sensor evidence):\\n"
+                    "and understand intent; it is not current sensor evidence):\n"
                     + (conversation_context or "No prior conversation context supplied.")
-                    + "\\n\\nLATEST USER GOAL: " + goal
+                    + "\n\nLATEST USER GOAL: " + goal
                 ),
             },
         ]
