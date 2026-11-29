@@ -64,9 +64,9 @@ depth camera.
 
 ## Movement and safety boundaries
 
-- Visual-navigation steering is now capped at 0.50 angular command (double
-  the previous 0.25 cap). The proportional steering and smoothing behavior
-  remain unchanged.
+- Visual-navigation turn response is doubled: the angular command cap is
+  0.50 (previously 0.25) and the proportional steering gain is 1.8
+  (previously 0.9). Steering smoothing and deadband remain unchanged.
 - Every autonomous movement command is limited to a pulse of at most 0.40
   seconds. The AI must obtain a fresh visual observation before issuing its
   next movement command.
