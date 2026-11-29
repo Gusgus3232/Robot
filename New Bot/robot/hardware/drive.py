@@ -257,7 +257,7 @@ class SimulatedDrive(DriveInterface):
 
     async def get_status(self):
         return {
-            "connected": True,
+            "connected": self._connected,
             "linear": self.linear,
             "angular": self.angular,
             "feedback_type": "simulation"
