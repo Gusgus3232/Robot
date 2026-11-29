@@ -377,7 +377,11 @@ class AutonomousTaskRunner:
                 "error": "Task was cancelled while the tool was running.",
             }, visual_observed
         if name in self.VISUAL_TOOLS and self._tool_succeeded(result):
-            visual_observed = True
+            # A tracker miss only returns the last-known box; it is not a
+            # current visual confirmation of the scene after movement.
+            tracking_payload = result.get("result", {})
+            if name != "get_object_tracking" or tracking_payload.get("visible") is True:
+                visual_observed = True
         return result, visual_observed
 
     def _run(self, goal, generation):
