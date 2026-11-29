@@ -133,8 +133,9 @@ No physical robot behavior has been verified by these code changes or software-o
 ## Current verification record
 
 - Historical baseline: the earlier implementation passed 32 software tests, but those tests did not exercise the normal conversational hardware-question path. That result is not sufficient for Step 1 acceptance.
-- Hardware-truth branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46321186874 — successful on commit `2bd92505bde225caf9f1c1f9b62a98bc833282a5`, including the added conversation and autonomous-planner inventory-context tests.
-- A further cleanup removed the legacy entry point, unsafe direct motor test, simulated status examples, and tracked virtual environment. The latest planner-prompt clarification is awaiting its own CI run.
+- Latest hardware-truth branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46321327739 — **37 tests passed** on commit `7d32ad27865c7e9043d5d1ec22919a506de1c7ee`.
+- Two intermediate CI runs failed because a prompt-string edit introduced an unterminated Python string. The syntax error was corrected, and the latest run passed all 37 tests.
+- Legacy entry point, unsafe direct motor test, simulated status examples, and tracked virtual environment have been retired from this branch.
 - Added `New Bot/hardware_truth_test.py`; CI installs `bleak`, `numpy`, and `opencv-python-headless` and runs it with the existing Step 1 suites.
 - Physical camera recovery, BLE transitions, and natural-language hardware grounding have not yet been tested on the user's robot.
 - The capability registry remains metadata-only; it does not independently detect arbitrary attached hardware. Hardware must be explicitly registered from a real runtime interface, otherwise it remains unknown.
