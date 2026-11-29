@@ -154,6 +154,7 @@ class MovementTools:
                 identifier="locomotion.stop_base",
                 name="Stop differential-drive base",
                 kind="actuator",
+                interaction_mode="command",
                 domain="locomotion",
                 description=(
                     "Request zero motor output through the shared MotionController "
