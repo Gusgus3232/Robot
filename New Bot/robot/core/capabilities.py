@@ -99,6 +99,10 @@ class CapabilityInput:
                 raise TypeError("Object input default must be an object.")
             elif self.value_type == "array" and not isinstance(value, list):
                 raise TypeError("Array input default must be an array.")
+            try:
+                json.dumps(value)
+            except (TypeError, ValueError) as error:
+                raise ValueError("Input default must be JSON-serializable.") from error
             if self.value_type in {"number", "integer"}:
                 if self.minimum is not None:
                     if value < self.minimum or (
