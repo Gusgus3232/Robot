@@ -7,8 +7,6 @@ from intelligence.conversation import RobotConversation
 from robot.tools.registry import ToolRegistry
 from robot.core.capabilities import (
     CapabilityAvailability,
-    CapabilityDescriptor,
-    CapabilityFeedback,
     CapabilityRegistry,
     SubsystemDescriptor,
 )
