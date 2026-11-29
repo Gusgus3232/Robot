@@ -58,9 +58,9 @@ class RobotAgent:
         inventory = self.get_body_capability_catalog()
         self.messages[0]["content"] = (
             self._base_system_prompt
-            + "\\n\\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\\n"
+            + "\n\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\n"
             + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
-            + "\\n\\nInventory interpretation rules: only listed devices and "
+            + "\n\nInventory interpretation rules: only listed devices and "
               "capabilities are established. Unlisted hardware is unknown/not "
               "registered. Never infer motors, sensors, LIDAR, ultrasonic sensors, "
               "IMU, speakers, LEDs, or other peripherals. Report each capability's "
