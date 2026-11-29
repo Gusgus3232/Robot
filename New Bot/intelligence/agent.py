@@ -62,8 +62,10 @@ class RobotAgent:
             + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
             + "\n\nInventory interpretation rules: only listed devices and "
               "capabilities are established. Unlisted hardware is unknown/not "
-              "registered. Never infer motors, sensors, LIDAR, ultrasonic sensors, "
-              "IMU, speakers, LEDs, or other peripherals. Report each capability's "
+              "registered. Registered tools may be composed software behaviors; "
+              "tool presence alone does not prove additional physical hardware. "
+              "Never infer motors, sensors, LIDAR, ultrasonic sensors, IMU, speakers, "
+              "LEDs, or other peripherals. Report each capability's 
               "current availability state and reason exactly. Do not claim a camera "
               "is live unless its current availability is available."
         )
