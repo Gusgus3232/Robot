@@ -92,6 +92,7 @@ class MovementTools:
                         required=False,
                         unit="seconds",
                         minimum=0.0,
+                        exclusive_minimum=True,
                     ),
                 ),
                 preconditions=(
