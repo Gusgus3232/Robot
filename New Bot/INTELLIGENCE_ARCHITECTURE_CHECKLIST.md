@@ -74,6 +74,7 @@ Each capability must be representable with:
 | Speech input | `IpWebcamVoiceInput`, external IP Webcam audio stream, FFmpeg, local Vosk | Describe this as external speech transcription, not general sound understanding; listener/stream/dependency availability must be truthful. |
 | Differential mobile base | `MovementTools` → `MotionController` → `DriveInterface` / `BleMakeblockDrive` | Describe linear/angular command inputs and their units/ranges; feedback currently confirms commands/commanded outputs, not wheel odometry. |
 | Motion state | `MotionController.get_status()`, drive status | Distinguish controller task state, BLE connection, firmware acknowledgement, commanded output, and unavailable physical-motion measurement. |
+| Motion safety guard | `SafetyGuard` exists, but active `MovementTools` constructs `MotionController(drive)` without it | Record the active guard as unavailable; do not imply a safety-rated emergency stop or invent an interlock. |
 | Object-directed navigation | `NavigationController` | Existing high-level composed behavior; do not treat it as a primitive body capability or make it the only way to move toward goals. |
 | Arm / gripper manipulation | Not present in active `robot_chat.py` wiring | Must be marked unavailable/not implemented; do not expose push, grasp, lift, or manipulation capability. |
 
@@ -86,7 +87,7 @@ Each capability must be representable with:
 - [x] Register the differential-drive body primitive from the active movement controller.
 - [x] Represent motion-state feedback and its evidence limitations.
 - [x] Represent speech input as external speech transcription, with live listener/stream/dependency availability.
-- [x] Represent absent/unavailable subsystems explicitly without inventing capabilities (arm/gripper is unavailable).
+- [x] Represent absent/unavailable subsystems explicitly without inventing capabilities (arm/gripper and the unattached active motion SafetyGuard are unavailable).
 - [x] Add deterministic serialization of the body model.
 - [x] Add validation that rejects incomplete, contradictory, or unsupported capability descriptions.
 - [x] Add focused unit and integration test files for descriptors, serialization, live availability, metadata-only behavior, and active-interface registration.
@@ -95,7 +96,7 @@ Each capability must be representable with:
 
 ## Current verification record
 
-- Source changes are limited to capability metadata, live read-only status reporting, runtime registration, and tests.
+- Source changes are limited to capability metadata, live read-only status reporting, runtime registration, and tests. Drive availability reads a cached connection property and does not issue a BLE STATUS request.
 - The existing movement controller operations and navigation algorithms were not intentionally changed.
 - No task-specific goal parser, new navigation shortcut, motor dispatch path, or 200 ms watchdog was added.
 - Automated tests are present but have **not yet been executed** in this environment. Do not treat them as passing.
