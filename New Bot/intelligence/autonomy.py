@@ -561,7 +561,7 @@ class AutonomousTaskRunner:
         requires_contact_action = bool(re.search(
             r"\b(push|nudge|shove|guide|herd|"
             r"move\s+(?:the|a|an|that|this)\s+\w+|"
-            r"place|position)\b",
+            r"place|put|position|bring|carry|pick\s+up|grab|lift|grasp)\b",
             goal.lower()
         ))
         physical_action_performed = False
