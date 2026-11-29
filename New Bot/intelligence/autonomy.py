@@ -509,15 +509,6 @@ class AutonomousTaskRunner:
             },
         ]
 
-        # Target navigation owns its own YOLOE + ByteTrack lifecycle.
-        # Exposing a separate tracker session here created a dead-end path:
-        # the planner could start observing and wait for another inference
-        # instead of dispatching the navigation capability that already
-        # performs acquisition, tracking, and movement.
-        planner_internal_tools = {
-            "start_object_tracking",
-            "get_object_tracking",
-        }
         available = [
             name for name in self.PLANNER_TOOLS
             if name in self.registry.list_tools()
