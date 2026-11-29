@@ -8,6 +8,7 @@ from robot.core.capabilities import (
     CapabilityInput,
     CapabilityOutput,
     CapabilityRegistry,
+    SubsystemDescriptor,
 )
 
 
@@ -200,6 +201,27 @@ class CapabilityModelTests(unittest.TestCase):
         availability = registry.snapshot()["capabilities"][0]["availability"]
         self.assertEqual(availability["state"], "unknown")
         self.assertIn("status unavailable", availability["reason"])
+
+    def test_unavailable_subsystem_is_separate_from_executable_capabilities(self):
+        registry = CapabilityRegistry()
+        registry.register_subsystem(
+            SubsystemDescriptor(
+                identifier="manipulation",
+                name="Arm subsystem",
+                domain="manipulation",
+                description="No arm controller is integrated.",
+            ),
+            availability=CapabilityAvailability(
+                "unavailable", "No arm controller is registered."
+            ),
+        )
+        snapshot = registry.snapshot()
+        self.assertEqual(snapshot["capabilities"], [])
+        self.assertEqual(snapshot["subsystems"][0]["id"], "manipulation")
+        self.assertEqual(
+            snapshot["subsystems"][0]["availability"]["state"],
+            "unavailable",
+        )
 
     def test_registry_is_metadata_only(self):
         registry = CapabilityRegistry()
