@@ -131,7 +131,7 @@ class RobotAgent:
     def _cached_perception_followup(self, user_text):
         text = user_text.lower().strip()
         if not re.search(
-            r"^(?:please\\s+)?(?:describe|explain|tell me about)\\s+(?:it|that|those|them)\\b",
+            r"^(?:please\s+)?(?:describe|explain|tell me about)\s+(?:it|that|those|them)\b",
             text,
         ):
             return None
