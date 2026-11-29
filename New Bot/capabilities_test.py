@@ -27,6 +27,7 @@ def make_descriptor(identifier="locomotion.test"):
         identifier=identifier,
         name="Test actuator",
         kind="actuator",
+        interaction_mode="command",
         domain="locomotion",
         description="A generic test actuator.",
         inputs=(
@@ -151,6 +152,7 @@ class CapabilityModelTests(unittest.TestCase):
                 identifier="test.duplicate",
                 name="Duplicate inputs",
                 kind="actuator",
+                interaction_mode="command",
                 domain="test",
                 description="Invalid descriptor.",
                 inputs=(first, second),
