@@ -49,6 +49,8 @@ class CapabilityInput:
     minimum: Optional[float] = None
     maximum: Optional[float] = None
     exclusive_minimum: bool = False
+    default: object = None
+    has_default: bool = False
 
     def __post_init__(self):
         _non_empty_text(self.name, "Input name")
@@ -67,6 +69,8 @@ class CapabilityInput:
         if self.minimum is not None and self.maximum is not None:
             if self.minimum > self.maximum:
                 raise ValueError("Input minimum cannot exceed maximum.")
+        if not isinstance(self.has_default, bool):
+            raise TypeError("Input has_default flag must be boolean.")
         if not isinstance(self.exclusive_minimum, bool):
             raise TypeError("Input exclusive_minimum flag must be boolean.")
         if self.exclusive_minimum and self.minimum is None:
@@ -77,6 +81,34 @@ class CapabilityInput:
             self.value_type not in {"number", "integer"}
         ):
             raise ValueError("Only numeric inputs may declare numeric bounds.")
+        if self.has_default:
+            value = self.default
+            if self.value_type == "number":
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise TypeError("Numeric input default must be a number.")
+                if not math.isfinite(float(value)):
+                    raise ValueError("Numeric input default must be finite.")
+            elif self.value_type == "integer":
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise TypeError("Integer input default must be an integer.")
+            elif self.value_type == "string" and not isinstance(value, str):
+                raise TypeError("String input default must be a string.")
+            elif self.value_type == "boolean" and not isinstance(value, bool):
+                raise TypeError("Boolean input default must be a boolean.")
+            elif self.value_type == "object" and not isinstance(value, dict):
+                raise TypeError("Object input default must be an object.")
+            elif self.value_type == "array" and not isinstance(value, list):
+                raise TypeError("Array input default must be an array.")
+            if self.value_type in {"number", "integer"}:
+                if self.minimum is not None:
+                    if value < self.minimum or (
+                        self.exclusive_minimum and value == self.minimum
+                    ):
+                        raise ValueError("Input default is below its allowed minimum.")
+                if self.maximum is not None and value > self.maximum:
+                    raise ValueError("Input default exceeds its allowed maximum.")
+        elif self.default is not None:
+            raise ValueError("Set has_default=True when declaring an input default.")
 
     def to_dict(self):
         result = {
@@ -93,6 +125,8 @@ class CapabilityInput:
             result["maximum"] = self.maximum
         if self.exclusive_minimum:
             result["exclusive_minimum"] = True
+        if self.has_default:
+            result["default"] = self.default
         return result
 
 
