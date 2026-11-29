@@ -29,10 +29,11 @@ class AutonomousTaskRunner:
     CAMERA_MAX_AGE = 1.5
     MAX_TOOL_CALLS_PER_DECISION = 4
 
-    def __init__(self, provider, registry, perception):
+    def __init__(self, provider, registry, perception, body_capabilities=None):
         self.provider = provider
         self.registry = registry
         self.perception = perception
+        self.body_capabilities = body_capabilities
         self._lock = threading.RLock()
         self._motion_lock = threading.Lock()
         self._active = threading.Event()
@@ -443,8 +444,26 @@ class AutonomousTaskRunner:
                 break
         return observations, visual_observed
 
+    def _planner_system_prompt(self, base_prompt):
+        inventory = (
+            self.body_capabilities.snapshot()
+            if self.body_capabilities is not None
+            else {"schema_version": 1, "subsystems": [], "capabilities": []}
+        )
+        return (
+            base_prompt
+            + "\\n\\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\\n"
+            + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
+            + "\\n\\nOnly hardware and capabilities explicitly listed in this "
+              "inventory are established. Unlisted hardware is unknown/not "
+              "registered. Never infer LIDAR, ultrasonic sensors, an IMU, speakers, "
+              "LEDs, motor count/layout, or other peripherals. Respect each live "
+              "availability state and reason. Do not use unavailable or unknown "
+              "capabilities as though they were available."
+        )
+
     def _run(self, goal, generation, conversation_context=""):
-        system_prompt = (
+        base_system_prompt = (
             "You are the autonomous action planner for a physical robot. Your job is to "
             "achieve the user's requested outcome by selecting and coordinating the "
             "available tools. The tools are your interface to the robot's body and senses. "
@@ -482,7 +501,7 @@ class AutonomousTaskRunner:
             "next useful tool call; use only exact function names and parameter schemas from the supplied tool definitions; never invent or rename a capability. Tool requests must be native tool calls, not JSON or prose in the response body. Do not narrate private reasoning."
         )
         messages = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": self._planner_system_prompt(base_system_prompt)},
             {
                 "role": "user",
                 "content": (
@@ -522,6 +541,9 @@ class AutonomousTaskRunner:
         try:
             print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
             while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
+                # Availability providers are read-only; refresh the same canonical
+                # inventory before every planner decision so link loss is visible.
+                messages[0]["content"] = self._planner_system_prompt(base_system_prompt)
                 fresh, camera_status = self._camera_is_fresh()
                 print(f"[AUTONOMY] Camera gate: fresh={fresh}, status={camera_status}", flush=True)
                 if not fresh:
