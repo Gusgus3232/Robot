@@ -124,28 +124,22 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         )
 
     def test_disconnected_drive_marks_locomotion_unavailable(self):
-        async def disconnected_status():
-            return {"connected": False}
-
-        self.drive.get_status = disconnected_status
+        self.drive._connected = False
         catalog = self._by_id()
         self.assertEqual(
             catalog["locomotion.differential_drive"]["availability"]["state"],
             "unavailable",
         )
 
-    def test_drive_status_failure_marks_availability_unknown(self):
-        async def failed_status():
-            raise RuntimeError("status transport failed")
-
-        self.drive.get_status = failed_status
+    def test_unknown_drive_connection_state_is_not_marked_available(self):
+        self.drive._connected = None
         catalog = self._by_id()
         self.assertEqual(
             catalog["locomotion.differential_drive"]["availability"]["state"],
             "unknown",
         )
         self.assertIn(
-            "status transport failed",
+            "cannot report connection state",
             catalog["locomotion.differential_drive"]["availability"]["reason"],
         )
 
