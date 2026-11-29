@@ -322,7 +322,7 @@ class CapabilityDescriptor:
                 f"Unsupported capability kind {self.kind!r}; "
                 f"expected one of {sorted(_CAPABILITY_KINDS)}."
             )
-        if self.interaction_mode not in {"command", "query", "event_stream"}:
+        if not isinstance(self.interaction_mode, str) or self.interaction_mode not in {"command", "query", "event_stream"}:
             raise ValueError(
                 "Interaction mode must be command, query, or event_stream."
             )
