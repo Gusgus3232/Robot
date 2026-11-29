@@ -484,6 +484,7 @@ class AutonomousTaskRunner:
         consecutive_failures = 0
         last_tool_name = None
         navigation_requested = False
+        search_requested = False
 
         try:
             print(f"[AUTONOMY] Worker entered for generation {generation}; available tools: {available}", flush=True)
@@ -528,6 +529,24 @@ class AutonomousTaskRunner:
                             )
                         )
                         time.sleep(0.15)
+                        continue
+
+                    if navigation_state == "target_found" and search_requested:
+                        search_requested = False
+                        navigation_requested = False
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "The search_for_target action finished. Search result: "
+                                + json.dumps(navigation_status, ensure_ascii=False)
+                                + ". The robot is stopped. Use this observation to decide "
+                                "the next step toward the user's original goal."
+                            ),
+                        })
+                        self._set_status(
+                            state="thinking",
+                            message="Target search completed; AI choosing the next action."
+                        )
                         continue
 
                     if navigation_state in {"arrived", "completed"}:
@@ -737,10 +756,15 @@ class AutonomousTaskRunner:
                     last_tool_name = name
                     if name == "drive_toward_target" and self._tool_succeeded(result):
                         navigation_requested = True
+                        search_requested = False
+                    elif name == "search_for_target" and self._tool_succeeded(result):
+                        navigation_requested = True
+                        search_requested = True
                     elif name in ("move_robot", "stop_robot"):
                         # _safe_execute transfers motion ownership away from the
                         # visual-navigation worker before dispatching direct motion.
                         navigation_requested = False
+                        search_requested = False
 
                     if self._cancel.is_set() or generation != self._generation:
                         break
