@@ -339,8 +339,13 @@ class ToolRouter:
                     "You are a capability router for an autonomous robot.\n"
                     "Select tools needed to fulfill the user's latest request.\n"
                     "Greetings and ordinary conversation need no tools. "
-                    "Select tools for physical actions and information retrieval. "
-                    "Use only catalog names. Return only JSON: "
+                    "When the user asks the robot to accomplish a physical outcome in "
+                    "the world, select start_autonomous_task as the entry point; pass "
+                    "the complete request to that planner rather than trying to infer "
+                    "a task-specific motor sequence here. The autonomous planner will "
+                    "coordinate perception, tracking, navigation, and movement tools. "
+                    "For ordinary information requests, select only the relevant "
+                    "information tools. Use only catalog names. Return only JSON: "
                     '{"use_tools":true,"tools":["tool_name"]} or '
                     '{"use_tools":false,"tools":[]}'
                 )
