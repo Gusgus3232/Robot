@@ -319,11 +319,10 @@ class NavigationController:
                     f"(camera={frame_age!r}s, detection={detection_age!r}s)."
                 )
 
-            candidate = self._find_target(
-                target, width, height,
-                previous_box=previous_box,
-                previous_id=previous_id
-            )
+            # A camera rotation invalidates the old screen-space box and track ID.
+            # Search by the requested class across the full frame instead of applying
+            # the local-position gate used for brief, non-rotational dropouts.
+            candidate = self._find_target(target, width, height)
             if candidate is not None:
                 self._stop_motion(generation=generation)
                 print(
@@ -346,7 +345,7 @@ class NavigationController:
         if not target:
             return {"success": False, "message": "Navigation target is empty."}
         if behavior not in ("approach", "follow", "search"):
-            return {"success": False, "message": "Behavior must be approach or follow."}
+            return {"success": False, "message": "Behavior must be approach, follow, or search."}
         if stop_area_ratio is not None:
             try:
                 stop_area_ratio = float(stop_area_ratio)
@@ -697,7 +696,8 @@ class NavigationTools:
                 "and movement resumes automatically after the target moves farther away. "
                 "With maintain_target=false, it stops at the selected size threshold and "
                 "ends the one-time approach. Choose the target and visual threshold "
-                "appropriate to the goal. You may "
+                "appropriate to the goal. If the target is not visible or is lost, "
+                "the controller performs a bounded in-place search before failing. You may "
                 "instead combine perception tools and move_robot yourself."
             ),
             parameters={
@@ -730,13 +730,13 @@ class NavigationTools:
         registry.register(
             name="search_for_target",
             description=(
-                "Search for a named visual target using YOLOE + ByteTrack. The robot "
-                "rotates in place for up to eight seconds while checking fresh camera "
-                "detections, stops immediately when the target is found, and returns "
-                "the detected label, bounding box, confidence, and track ID. It never "
-                "drives forward during this search. Use this when a target is not "
-                "currently visible or has been lost; after it is found, choose the "
-                "appropriate next perception or movement action."
+                "Start a background search for a named visual target using YOLOE + "
+                "ByteTrack. The robot rotates in place for up to eight seconds while "
+                "checking fresh camera detections, then stops. It never drives forward "
+                "during this search. Poll get_navigation_status for the final state; "
+                "when state is target_found, the result includes the detected label, "
+                "bounding box, confidence, and track ID. Use the detection to choose "
+                "the appropriate next perception or movement action."
             ),
             parameters={
                 "type": "object",
