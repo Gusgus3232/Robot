@@ -27,8 +27,17 @@ class Camera:
         if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
             params.extend([cv2.CAP_PROP_READ_TIMEOUT_MSEC, self.read_timeout_ms])
         try:
-            opened = capture.open(self.source, cv2.CAP_FFMPEG, params) if params else capture.open(self.source)
+            if params and isinstance(self.source, str):
+                opened = capture.open(self.source, cv2.CAP_FFMPEG, params)
+                if not opened:
+                    capture.release()
+                    capture = cv2.VideoCapture()
+                    opened = capture.open(self.source)
+            else:
+                opened = capture.open(self.source)
         except (TypeError, cv2.error):
+            capture.release()
+            capture = cv2.VideoCapture()
             opened = capture.open(self.source)
         if not opened or not capture.isOpened():
             capture.release()
