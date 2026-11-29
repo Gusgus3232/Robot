@@ -1,4 +1,6 @@
 import json
+import re
+import time
 
 from intelligence.tool_router import ToolRouter
 
@@ -10,6 +12,7 @@ class RobotAgent:
         self.max_tool_rounds = max_tool_rounds
         self.max_tool_calls = max_tool_calls
         self.router = ToolRouter(provider, tool_registry)
+        self.last_perception = None
         self.messages = [{
             "role": "system",
             "content": (
@@ -25,7 +28,8 @@ class RobotAgent:
                 "that the action was NOT executed. "
                 "Never claim to see the current environment without a successful, "
                 "fresh perception result in this turn or an active autonomous task "
-                "observation. Prior conversation is not live sensor evidence. "
+                "observation. You may discuss a cached observation as a PAST observation "
+                "when clearly labeling it as such, but never present it as the current scene. "
                 "Never invent objects, colors, positions, distances, movement, "
                 "sounds, countdowns, sensor readings, or tool confirmations. "
                 "A successful tool call means only what its result explicitly says. "
@@ -40,6 +44,7 @@ class RobotAgent:
 
     def reset_conversation(self):
         self.messages = [self.messages[0]]
+        self.last_perception = None
 
     @staticmethod
     def _tool_succeeded(result):
@@ -69,87 +74,77 @@ class RobotAgent:
 
         payload = result.get("result")
         if isinstance(payload, str):
-            observation = payload
-        else:
-            observation = json.dumps(payload, ensure_ascii=False)
-
-        # The detector output is structured evidence, not a user-facing
-        # description. Ask the conversational model to turn that evidence into
-        # a concise, natural answer while explicitly prohibiting visual claims
-        # that the detector did not establish.
-        try:
-            response = self.provider.chat([
-                {
-                    "role": "system",
-                    "content": (
-                        "You describe what the robot's camera can currently recognize. "
-                        "Turn the supplied perception result into a short, natural, "
-                        "conversational description that directly answers the user's "
-                        "request. Treat the detector result as the complete evidence "
-                        "available to you: do not invent colors, materials, actions, "
-                        "relationships, scene details, or objects that are not present. "
-                        "Do not expose JSON, confidence scores, bounding-box coordinates, "
-                        "track IDs, timestamps, model names, or implementation details. "
-                        "Use ordinary singular/plural wording. If only object labels and "
-                        "counts are available, describe only those recognized objects "
-                        "and counts. If no objects were recognized, say that plainly. "
-                        "Do not claim this is a complete description of everything in "
-                        "the camera image."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"User asked: {user_text}\n"
-                        f"Perception tool: {tool_name}\n"
-                        f"Detector observation (JSON evidence): {observation}\n\n"
-                        "Give the user the concise visual summary, not a report of the "
-                        "detector output."
-                    )
-                }
-            ])
-            summary = str(response.get("content", "")).strip()
-            if summary:
-                return summary
-        except Exception as error:
-            print(f"[Agent] Visual summarization unavailable; using grounded fallback: {error}")
-
-        # Keep camera inspection useful if the language model is unavailable.
-        if isinstance(payload, dict):
-            objects = payload.get("objects") or payload.get("detections")
-            if isinstance(objects, list):
-                counts = {}
-                for obj in objects:
-                    if isinstance(obj, dict):
-                        label = str(obj.get("label", "object")).strip()
-                        if label:
-                            counts[label] = counts.get(label, 0) + 1
-                if not counts:
-                    return "I don't see any recognized objects in the current camera view."
-                descriptions = []
-                for label, count in sorted(counts.items()):
-                    if count == 1:
-                        descriptions.append(f"a {label}")
+            summary = payload.strip()
+        elif isinstance(payload, dict):
+            caption = payload.get("caption")
+            if isinstance(caption, str) and caption.strip():
+                summary = caption.strip()
+            else:
+                objects = payload.get("objects") or payload.get("detections")
+                if isinstance(objects, list):
+                    counts = {}
+                    for obj in objects:
+                        if isinstance(obj, dict):
+                            label = str(obj.get("label", "object")).strip()
+                            if label:
+                                counts[label] = counts.get(label, 0) + 1
+                    if not counts:
+                        summary = "I don't see any recognized objects in the camera view."
                     else:
-                        if label.endswith(("s", "x", "z", "ch", "sh")):
-                            plural = label + "es"
-                        elif label.endswith("y") and len(label) > 1 and label[-2].lower() not in "aeiou":
-                            plural = label[:-1] + "ies"
+                        descriptions = []
+                        for label, count in sorted(counts.items()):
+                            if count == 1:
+                                descriptions.append(f"a {label}")
+                            else:
+                                if label.endswith(("s", "x", "z", "ch", "sh")):
+                                    plural = label + "es"
+                                elif label.endswith("y") and len(label) > 1 and label[-2].lower() not in "aeiou":
+                                    plural = label[:-1] + "ies"
+                                else:
+                                    plural = label + "s"
+                                descriptions.append(f"{count} {plural}")
+                        if len(descriptions) == 1:
+                            summary = f"I can see {descriptions[0]}."
+                        elif len(descriptions) == 2:
+                            summary = f"I can see {descriptions[0]} and {descriptions[1]}."
                         else:
-                            plural = label + "s"
-                        descriptions.append(f"{count} {plural}")
-                if len(descriptions) == 1:
-                    return f"I can see {descriptions[0]}."
-                if len(descriptions) == 2:
-                    return f"I can see {descriptions[0]} and {descriptions[1]}."
-                return "I can see " + ", ".join(descriptions[:-1]) + f", and {descriptions[-1]}."
-            for key in ("description", "answer", "summary", "text", "message"):
-                value = payload.get(key)
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
-        return "I couldn't produce a clear description of the current camera view."
+                            summary = "I can see " + ", ".join(descriptions[:-1]) + f", and {descriptions[-1]}."
+                else:
+                    summary = next((
+                        value.strip()
+                        for key in ("description", "answer", "summary", "text", "message")
+                        if isinstance((value := payload.get(key)), str) and value.strip()
+                    ), "I couldn't produce a clear description of the camera view.")
+        else:
+            summary = "I couldn't produce a clear description of the camera view."
+
+        # Keep the actual successful observation available for immediate
+        # follow-up questions. It is explicitly treated as historical evidence.
+        self.last_perception = {
+            "observed_at": time.monotonic(),
+            "tool": tool_name,
+            "payload": payload,
+            "summary": summary,
+        }
+        return summary
+
+    def _cached_perception_followup(self, user_text):
+        text = user_text.lower().strip()
+        if not re.search(
+            r"^(?:please\\s+)?(?:describe|explain|tell me about)\\s+(?:it|that|those|them)\\b",
+            text,
+        ):
+            return None
+        observation = self.last_perception
+        if not observation or time.monotonic() - observation["observed_at"] > 30.0:
+            return None
+        return "In my last camera observation, " + observation["summary"].rstrip(".") + "."
 
     def run(self, user_text):
+        cached_observation = self._cached_perception_followup(user_text)
+        if cached_observation:
+            return self._record_tool_result(user_text, {}, cached_observation)
+
         # Clear visual questions bypass the LLM router entirely. This keeps
         # camera inspection available even when Ollama's router is aborting.
         perception = self.router.parse_explicit_perception(
