@@ -211,15 +211,15 @@ class ToolRouter:
         if not text:
             return None
         if re.match(
-            r"^(what|why|how|when|where|explain|describe|tell\\s+me)\\b",
+            r"^(what|why|how|when|where|explain|describe|tell\s+me)\b",
             text
         ):
             return None
-        if re.match(r"^(please\\s+)?(stop|cancel|end|halt)\\b", text):
+        if re.match(r"^(please\s+)?(stop|cancel|end|halt)\b", text):
             return None
         if re.search(
-            r"\\b(?:don't|do not|never)\\b.{0,32}"
-            r"\\b(?:follow|track|push|move|drive|approach|climb|jump)\\b",
+            r"\b(?:don't|do not|never)\b.{0,32}"
+            r"\b(?:follow|track|push|move|drive|approach|climb|jump)\b",
             text
         ):
             return None
@@ -227,17 +227,17 @@ class ToolRouter:
         # A broad intent vocabulary is deliberately used only to hand a goal
         # to the planner. It does not map verbs to hard-coded motor behaviors.
         goal_patterns = (
-            r"\\b(?:keep\\s+)?(?:following|follow|track|stay\\s+with|keep\\s+up\\s+with)\\b",
-            r"\\b(?:go|drive|move|navigate|head|steer|travel|roll)\\s+"
-            r"(?:over\\s+)?(?:to|towards?|into|through|around|past|across)\\b",
-            r"\\b(?:approach|reach|push|nudge|shove|guide|herd|clear|sweep|"
-            r"avoid|evade|escape|climb|jump|traverse|cross|search\\s+for|"
-            r"look\\s+for|find|locate|bring|place|position|align)\\b",
-            r"\\b(?:run|move|stay|keep)\\s+away\\s+from\\b",
-            r"\\b(?:get|climb|step|jump)\\s+(?:up\\s+and\\s+)?"
-            r"(?:over|across|through)\\b",
-            r"\\bmove\\s+(?:the|a|an|that|this|my|our|your)\\s+"
-            r"[a-z0-9-]+\\b",
+            r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with|keep\s+up\s+with)\b",
+            r"\b(?:go|drive|move|navigate|head|steer|travel|roll)\s+"
+            r"(?:over\s+)?(?:to|towards?|into|through|around|past|across)\b",
+            r"\b(?:approach|reach|push|nudge|shove|guide|herd|clear|sweep|"
+            r"avoid|evade|escape|climb|jump|traverse|cross|search\s+for|"
+            r"look\s+for|find|locate|bring|place|position|align)\b",
+            r"\b(?:run|move|stay|keep)\s+away\s+from\b",
+            r"\b(?:get|climb|step|jump)\s+(?:up\s+and\s+)?"
+            r"(?:over|across|through)\b",
+            r"\bmove\s+(?:the|a|an|that|this|my|our|your)\s+"
+            r"[a-z0-9-]+\b",
         )
         if any(re.search(pattern, text) for pattern in goal_patterns):
             return ("start_autonomous_task", {"goal": user_text.strip()})
@@ -248,17 +248,17 @@ class ToolRouter:
         """Conservative fail-closed check for physical requests not routed."""
         text = ToolRouter._normalize_voice_command(user_text)
         if not text or re.match(
-            r"^(what|why|how|when|where|explain|describe|tell\\s+me)\\b",
+            r"^(what|why|how|when|where|explain|describe|tell\s+me)\b",
             text
         ):
             return False
         return bool(re.search(
-            r"\\b(?:drive|move|turn|spin|rotate|reverse|back\\s+up|"
+            r"\b(?:drive|move|turn|spin|rotate|reverse|back\s+up|"
             r"follow|track|approach|reach|push|nudge|shove|guide|herd|"
-            r"avoid|evade|escape|run\\s+away|stay\\s+away|keep\\s+away|"
-            r"climb|jump|step\\s+over|traverse|cross|search\\s+for|"
-            r"look\\s+for|find|locate|bring|place|position|align|"
-            r"pick\\s+up|grab|lift|grasp)\\b",
+            r"avoid|evade|escape|run\s+away|stay\s+away|keep\s+away|"
+            r"climb|jump|step\s+over|traverse|cross|search\s+for|"
+            r"look\s+for|find|locate|bring|place|position|align|"
+            r"pick\s+up|grab|lift|grasp)\b",
             text
         ))
 
