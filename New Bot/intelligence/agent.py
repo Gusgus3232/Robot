@@ -48,7 +48,7 @@ class RobotAgent:
     def get_body_capability_catalog(self):
         """Return the current machine-readable description of the robot body."""
         if self.body_capabilities is None:
-            return {"schema_version": 1, "capabilities": []}
+            return {"schema_version": 1, "subsystems": [], "capabilities": []}
         return self.body_capabilities.snapshot()
 
     def reset_conversation(self):
