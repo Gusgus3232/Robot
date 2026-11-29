@@ -56,6 +56,25 @@ class CapabilityModelTests(unittest.TestCase):
                 maximum=1,
             )
 
+    def test_exclusive_minimum_is_preserved_in_catalog(self):
+        item = CapabilityInput(
+            name="duration",
+            value_type="number",
+            description="Positive duration.",
+            minimum=0.0,
+            exclusive_minimum=True,
+        )
+        self.assertTrue(item.to_dict()["exclusive_minimum"])
+
+    def test_exclusive_minimum_requires_a_bound(self):
+        with self.assertRaises(ValueError):
+            CapabilityInput(
+                name="duration",
+                value_type="number",
+                description="Duration.",
+                exclusive_minimum=True,
+            )
+
     def test_non_numeric_input_cannot_have_numeric_bounds(self):
         with self.assertRaises(ValueError):
             CapabilityInput(
