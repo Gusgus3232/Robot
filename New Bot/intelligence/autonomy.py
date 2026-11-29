@@ -389,12 +389,12 @@ class AutonomousTaskRunner:
         """Extract the manipulated object for a first, targeted visual inspection."""
         text = str(goal).strip().lower()
         patterns = (
-            r"\\b(?:push|nudge|shove|guide|herd|roll|bump)\\s+(?:(?:the|a|an|that|this)\\s+)?(.+?)(?=\\s+(?:into|toward|towards|to|through|over|around|away|back|forward)\\b|[.!?,;]|$)",
+            r"\b(?:push|nudge|shove|guide|herd|roll|bump)\s+(?:(?:the|a|an|that|this)\s+)?(.+?)(?=\s+(?:into|toward|towards|to|through|over|around|away|back|forward)\b|[.!?,;]|$)",
         )
         for pattern in patterns:
             match = re.search(pattern, text)
             if match:
-                query = re.sub(r"\\s+", " ", match.group(1)).strip(" .,!?:;")
+                query = re.sub(r"\s+", " ", match.group(1)).strip(" .,!?:;")
                 if query:
                     return query
         return None
