@@ -310,10 +310,67 @@ def _register_visual_capabilities(capability_registry, runtime):
                 "Produces a detector-backed observation of matching visible objects.",
                 "May return no detections when the object is absent, occluded, outside the frame, or not recognized.",
             ),
-            feedback=(detection_feedback, frame_feedback),
+            feedback=(detection_feedback,),
             implementation_ref="PerceptionRuntime.inspect_visual_input",
         ),
         availability_provider=availability,
+    )
+
+    capability_registry.register(
+        CapabilityDescriptor(
+            identifier="state_feedback.camera_runtime",
+            name="Read camera and detector status",
+            kind="state_feedback",
+            interaction_mode="query",
+            domain="vision",
+            description=(
+                "Read camera connection/runtime health, YOLOE readiness, frame "
+                "and detection freshness, inference timing, and active tracking count."
+            ),
+            inputs=(),
+            outputs=(
+                CapabilityOutput("connected", "boolean", "Whether the camera transport reports connected."),
+                CapabilityOutput("running", "boolean", "Whether the perception runtime is running."),
+                CapabilityOutput("has_frame", "boolean", "Whether a camera frame is currently available."),
+                CapabilityOutput("frame_age_seconds", "number", "Age of the latest camera frame.", unit="seconds", nullable=True),
+                CapabilityOutput("error", "string", "Camera/runtime error, if any.", nullable=True),
+                CapabilityOutput("fast_model_loaded", "boolean", "Whether the YOLOE model object is loaded."),
+                CapabilityOutput("fast_model_name", "string", "YOLOE model identifier.", nullable=True),
+                CapabilityOutput("fast_device", "string", "Inference device identifier.", nullable=True),
+                CapabilityOutput("fast_backend", "string", "Inference backend identifier.", nullable=True),
+                CapabilityOutput("fast_model_ready", "boolean", "Whether model and first-frame readiness gates passed."),
+                CapabilityOutput("fast_model_error", "string", "YOLOE initialization/inference error, if any.", nullable=True),
+                CapabilityOutput("fast_detection_age_seconds", "number", "Age of the latest YOLOE detection result.", unit="seconds", nullable=True),
+                CapabilityOutput("fast_inference_seconds", "number", "Most recent inference duration.", unit="seconds", nullable=True),
+                CapabilityOutput("fast_inference_fps", "number", "Recent detector throughput.", unit="frames_per_second", nullable=True),
+                CapabilityOutput("fast_objects", "integer", "Number of objects in the latest detector snapshot."),
+                CapabilityOutput("active_tracking_sessions", "integer", "Number of active ByteTrack sessions."),
+            ),
+            preconditions=(
+                "The PerceptionRuntime object has been initialized.",
+            ),
+            constraints=(
+                "Status retrieval does not itself capture a new frame or run a new detector inference.",
+                "A running runtime or ready model does not guarantee that any particular object will be recognized.",
+            ),
+            possible_effects=(
+                "Produces a point-in-time health and freshness report without intentionally changing the physical environment.",
+            ),
+            feedback=(
+                frame_feedback,
+                CapabilityFeedback(
+                    name="detector_readiness",
+                    description="YOLOE model readiness and inference status.",
+                    evidence_kind="controller_state",
+                    supports=("Reports model readiness, most recent inference timing, and detector freshness.",),
+                    limitations=(
+                        "Readiness and throughput do not establish detection accuracy or object identity correctness.",
+                    ),
+                ),
+            ),
+            implementation_ref="PerceptionRuntime.get_status",
+        ),
+        availability=CapabilityAvailability("available"),
     )
 
     capability_registry.register(
@@ -355,7 +412,7 @@ def _register_visual_capabilities(capability_registry, runtime):
             possible_effects=(
                 "Produces a summary of currently detected object categories and counts.",
             ),
-            feedback=(detection_feedback, frame_feedback),
+            feedback=(detection_feedback,),
             implementation_ref="PerceptionRuntime.describe_scene",
         ),
         availability_provider=availability,
