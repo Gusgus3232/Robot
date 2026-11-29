@@ -27,7 +27,16 @@ class AutonomousTaskRunner:
     }
     MAX_ACTION_DURATION = 1.0
     CAMERA_MAX_AGE = 1.5
-    MAX_TOOL_CALLS_PER_DECISION = 4
+    MAX_TOOL_CALLS_PER_DECISION = 1
+    # Keep the small local model focused on the core observe/act loop.
+    # Navigation and motor status polling remain internal controller functions.
+    PLANNER_TOOLS = frozenset({
+        "describe_scene",
+        "inspect_visual_input",
+        "move_robot",
+        "stop_robot",
+        "drive_toward_target",
+    })
 
     def __init__(self, provider, registry, perception, body_capabilities=None):
         self.provider = provider
@@ -466,41 +475,26 @@ class AutonomousTaskRunner:
 
     def _run(self, goal, generation, conversation_context=""):
         base_system_prompt = (
-            "You are the autonomous action planner for a physical robot. Your job is to "
-            "achieve the user's requested outcome by selecting and coordinating the "
-            "available tools. The tools are your interface to the robot's body and senses. "
-            "Use them as capabilities, not as a list of fixed tasks.\n\n"
-            "For each decision, reason from the original goal and the latest tool results. "
-            "Determine what is known, what remains uncertain, which observation or action "
-            "would make useful progress, and which available tool best provides it. "
-            "You may combine perception, tracking, navigation, and direct movement tools "
-            "in whatever sequence the goal requires. Do not assume a tool's result proves "
-            "more than it explicitly reports.\n\n"
-            "Use the camera and perception tools to ground decisions in current evidence. "
-            "After every movement, obtain a fresh visual observation before deciding on "
-            "another movement. Use object detections, image positions, and track identities "
-            "when available. Apparent image size is only a relative visual cue, not a "
-            "measured distance. If the necessary object, relationship, path, or outcome "
-            "cannot be established from available evidence, gather more information or "
-            "stop safely rather than inventing it.\n\n"
-            "Select tools by matching their documented capabilities to the next required "
-            "step. Prefer a capability that performs the required action with its own "
-            "closed-loop feedback over a sensing-only capability that merely prepares for "
-            "another decision. The closed-loop navigation capability owns target acquisition "
-            "and its YOLOE + ByteTrack tracking lifecycle; do not create a separate tracking "
-            "session before using it for an approach or following action. Use "
-            "inspect_visual_input when additional visual evidence is genuinely needed, and "
-            "use direct movement or an ordered movement sequence when those are the "
-            "appropriate available capabilities. Do not repeatedly call the same observation "
-            "without a reason or repeat a failed action without adapting.\n\n"
-            "All direct movement commands are constrained by the runtime. Use conservative "
-            "commands and rely on tool results. Do not claim that a command acknowledgement "
-            "proves physical movement. Do not claim completion until fresh evidence verifies "
-            "the requested outcome. If the goal is achieved, respond exactly with "
-            "'TASK_COMPLETE: ' followed by a concise result. If it cannot be achieved "
-            "safely or the robot lacks the required physical capability, stop and respond "
-            "with 'TASK_ABORT: ' followed by the specific reason. Otherwise, select the "
-            "next useful tool call; use only exact function names and parameter schemas from the supplied tool definitions; never invent or rename a capability. Tool requests must be native tool calls, not JSON or prose in the response body. Do not narrate private reasoning."
+            "You control a physical wheeled robot. Achieve the user's goal using "
+            "only the supplied tools and current observations.\n"
+            "At the start, inspect the scene. Then choose ONE useful tool call. "
+            "Read its result before choosing the next call. Do not issue a chain "
+            "of actions from one observation.\n"
+            "Use drive_toward_target for a visible object you need to approach or "
+            "keep in view. Use move_robot for a short deliberate movement that "
+            "does not require target-following. After any movement, obtain a fresh "
+            "scene observation before moving again. Use stop_robot when movement "
+            "should cease.\n"
+            "The camera reports recognized objects and image-space positions; "
+            "it does not provide metric distance, contact, force, or wheel odometry. "
+            "Do not claim an object was pushed, moved, or manipulated unless fresh "
+            "evidence establishes that outcome. This robot has no registered arm "
+            "or gripper. Do not invent hardware or capabilities.\n"
+            "If the goal is verified, respond TASK_COMPLETE: followed by a concise "
+            "result. If it cannot be done with available capabilities, respond "
+            "TASK_ABORT: followed by the specific limitation. Otherwise make one "
+            "native tool call using an exact supplied tool name and schema. "
+            "Do not narrate plans instead of acting."
         )
         messages = [
             {"role": "system", "content": self._planner_system_prompt(base_system_prompt)},
@@ -525,10 +519,8 @@ class AutonomousTaskRunner:
             "get_object_tracking",
         }
         available = [
-            name for name in self.registry.list_tools()
-            if name not in self.CONTROL_TOOLS
-            and name not in planner_internal_tools
-            and name != "get_camera_status"
+            name for name in self.PLANNER_TOOLS
+            if name in self.registry.list_tools()
         ]
         schemas = self.registry.get_schemas(available)
         visual_observed = False
