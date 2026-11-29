@@ -281,7 +281,7 @@ class RobotAgent:
                         context_lines.append(f"{speaker}: {content.strip()}")
                 arguments = {
                     "goal": user_text.strip(),
-                    "conversation_context": "\\n".join(context_lines),
+                    "conversation_context": "\n".join(context_lines),
                 }
                 print(f"[Agent] Handing physical goal to AI planner: {arguments}")
                 result = self.tools.execute("start_autonomous_task", arguments)
