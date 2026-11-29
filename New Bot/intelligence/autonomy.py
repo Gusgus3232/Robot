@@ -26,7 +26,7 @@ class AutonomousTaskRunner:
         "start_object_tracking",
         "get_object_tracking",
     }
-    MAX_ACTION_DURATION = 0.40
+    MAX_ACTION_DURATION = 1.0
     CAMERA_MAX_AGE = 1.5
     MAX_TOOL_CALLS_PER_DECISION = 4
     PLANNER_NAVIGATION_FALLBACK_DELAY = 5.0
@@ -492,10 +492,15 @@ class AutonomousTaskRunner:
             "cannot be established from available evidence, gather more information or "
             "stop safely rather than inventing it.\n\n"
             "Select tools by matching their documented capabilities to the next required "
-            "step. You are not limited to navigation: use direct movement when that is "
-            "the appropriate available capability, and use specialized tools when their "
-            "closed-loop behavior better serves the goal. Do not repeatedly call the same "
-            "observation without a reason or repeat a failed action without adapting.\n\n"
+            "step. Prefer a capability that performs the required action with its own "
+            "closed-loop feedback over a sensing-only capability that merely prepares for "
+            "another decision. In particular, start_object_tracking only observes and does "
+            "not move the robot; when the current scene already identifies a target and "
+            "the next useful step is visual approach or following, use the corresponding "
+            "closed-loop navigation capability rather than spending a decision only to "
+            "start tracking. Use direct movement when it is the appropriate available "
+            "capability. Do not repeatedly call the same observation without a reason or "
+            "repeat a failed action without adapting.\n\n"
             "All direct movement commands are constrained by the runtime. Use conservative "
             "commands and rely on tool results. Do not claim that a command acknowledgement "
             "proves physical movement. Do not claim completion until fresh evidence verifies "
