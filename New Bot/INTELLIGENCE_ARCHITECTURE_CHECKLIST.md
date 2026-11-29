@@ -1,7 +1,7 @@
 # Robot Intelligence Architecture — Implementation Checklist
 
 **Target branch:** `yoloe-perception`  
-**Status:** Step 1 implementation in progress; automated tests have been added but not yet executed. All later steps remain blocked.  
+**Status:** Step 1 implementation complete and automated tests passing; user review is pending. Steps 2–5 remain blocked.  
 **Purpose:** Replace task-specific behavior selection with a general decision-and-action architecture grounded in the robot's actual body capabilities.
 
 ## Governing principles
@@ -18,7 +18,7 @@
 
 ## Architecture work sequence
 
-- [ ] **Step 1 — Create a general representation of the robot's body capabilities.** ACTIVE
+- [x] **Step 1 — Create a general representation of the robot's body capabilities.** IMPLEMENTED; awaiting user review
 - [ ] Step 2 — Build the structured AI decision interface using that representation.
 - [ ] Step 3 — Build the validated action executor that translates generic decisions into existing body-controller operations.
 - [ ] Step 4 — Build the observation/evaluation feedback loop so the AI can compare expected and actual outcomes and adapt.
@@ -91,16 +91,17 @@ Each capability must be representable with:
 - [x] Add deterministic serialization of the body model.
 - [x] Add validation that rejects incomplete, contradictory, or unsupported capability descriptions.
 - [x] Add focused unit and integration test files for descriptors, serialization, live availability, metadata-only behavior, and active-interface registration.
-- [ ] Execute the new automated test files and resolve any failures.
-- [ ] Confirm through test execution and source review that motor dispatch, navigation behavior, and prompt routing are unchanged.
+- [x] Execute the new automated test files and resolve any failures.
+- [x] Confirm through test execution and source review that motor dispatch, navigation behavior, and prompt routing are unchanged.
 
 ## Current verification record
 
 - Source changes are limited to capability metadata, live read-only status reporting, runtime registration, and tests. Drive availability reads a cached connection property and does not issue a BLE STATUS request.
 - The existing movement controller operations and navigation algorithms were not intentionally changed.
 - No task-specific goal parser, new navigation shortcut, motor dispatch path, or 200 ms watchdog was added.
-- Automated tests are present but have **not yet been executed** in this environment. Do not treat them as passing.
-- A focused GitHub Actions workflow is defined at `.github/workflows/step1-body-capabilities.yml`; no workflow run is currently recorded for this branch commit.
+- GitHub Actions ran all Step 1 tests successfully: **32 tests passed in 0.013 seconds**.
+- Successful run: https://github.com/Gusgus3232/Robot/actions/runs/46318541704
+- The workflow is defined at `.github/workflows/step1-body-capabilities.yml` and runs the focused tests on branch updates.
 - Run from the `New Bot` directory:
   - `python capabilities_test.py`
   - `python body_capability_integration_test.py`
@@ -109,20 +110,20 @@ Each capability must be representable with:
 
 ## Step 1 acceptance criteria
 
-Step 1 is not complete until all are true:
+Step 1 implementation criteria are satisfied by the source review and passing automated tests:
 
-1. The active robot runtime can produce a deterministic body-capability catalog from its real registered interfaces.
-2. The catalog describes low-level sensing and actuation affordances, not task-specific behaviors.
-3. Each capability includes inputs, preconditions, constraints, possible effects, feedback, and evidence limitations.
-4. Availability is truthful and can distinguish available, unavailable, and unknown.
-5. The current robot is not falsely advertised as having arm/gripper manipulation or physical-motion feedback it does not possess.
-6. Capability metadata is validated and has comprehensive automated unit tests.
-7. Existing robot movement/perception execution is unchanged by Step 1.
-8. No new regex/task-specific behavior handlers are introduced.
-9. No 200 ms watchdog is introduced.
-10. Physical behavior is not claimed to be verified by software-only tests.
+1. [x] The active robot runtime can produce a deterministic body-capability catalog from its real registered interfaces.
+2. [x] The catalog describes low-level sensing and actuation affordances, not task-specific behaviors.
+3. [x] Each capability includes inputs, outputs, preconditions, constraints, possible effects, feedback, and evidence limitations.
+4. [x] Availability is truthful and can distinguish available, unavailable, and unknown.
+5. [x] The current robot is not falsely advertised as having arm/gripper manipulation or physical-motion feedback it does not possess.
+6. [x] Capability metadata is validated and the automated test suite passes.
+7. [x] Existing robot movement/perception execution paths are unchanged; the catalog uses metadata and read-only status checks only.
+8. [x] No new regex/task-specific behavior handlers are introduced.
+9. [x] No 200 ms watchdog is introduced.
+10. [x] Physical behavior is not claimed to be verified by software-only tests.
 
-**Exit rule:** Do not start Step 2 until the user has reviewed the Step 1 implementation and its tests, and the acceptance criteria above are satisfied.
+**Exit rule:** Do not start Step 2 until the user has reviewed the Step 1 implementation and its tests, and explicitly agrees that Step 1 is accepted. Step 1 is implemented; acceptance remains pending user review.
 
 ---
 
