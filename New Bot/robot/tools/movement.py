@@ -257,23 +257,17 @@ class MovementTools:
         )
 
     def _drive_capability_availability(self):
-        try:
-            status = self._run(self.controller.get_status())
-        except Exception as error:
-            return CapabilityAvailability(
-                "unknown",
-                f"Motion-controller status could not be read: {type(error).__name__}: {error}",
-            )
-
-        hardware = status.get("hardware", {})
-        if hardware.get("connected") is True:
+        # Availability checks must not send a BLE STATUS command or wait on
+        # transport I/O. Read the drive interface's cached connection state.
+        connected = getattr(self.drive, "is_connected", None)
+        if connected is True:
             return CapabilityAvailability("available")
-        if hardware.get("connected") is False:
+        if connected is False:
             return CapabilityAvailability(
-                "unavailable", "The active drive interface reports BLE disconnected."
+                "unavailable", "The active drive interface reports disconnected."
             )
         return CapabilityAvailability(
-            "unknown", "The drive interface did not report a connection state."
+            "unknown", "The drive interface cannot report connection state without I/O."
         )
 
     def _register_tools(self, registry):
