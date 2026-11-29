@@ -185,6 +185,10 @@ class CapabilityModelTests(unittest.TestCase):
                 implementation_ref="test.handler",
             )
 
+    def test_unknown_state_requires_reason(self):
+        with self.assertRaises(ValueError):
+            CapabilityAvailability("unknown")
+
     def test_unavailable_state_requires_reason(self):
         with self.assertRaises(ValueError):
             CapabilityAvailability("unavailable")
