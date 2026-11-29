@@ -297,6 +297,7 @@ class CapabilityDescriptor:
     identifier: str
     name: str
     kind: str
+    interaction_mode: str
     domain: str
     description: str
     inputs: tuple
@@ -320,6 +321,10 @@ class CapabilityDescriptor:
             raise ValueError(
                 f"Unsupported capability kind {self.kind!r}; "
                 f"expected one of {sorted(_CAPABILITY_KINDS)}."
+            )
+        if self.interaction_mode not in {"command", "query", "event_stream"}:
+            raise ValueError(
+                "Interaction mode must be command, query, or event_stream."
             )
         _non_empty_text(self.domain, "Capability domain")
         _non_empty_text(self.description, "Capability description")
@@ -373,6 +378,7 @@ class CapabilityDescriptor:
             "id": self.identifier,
             "name": self.name,
             "kind": self.kind,
+            "interaction_mode": self.interaction_mode,
             "domain": self.domain,
             "description": self.description,
             "inputs": [item.to_dict() for item in self.inputs],
