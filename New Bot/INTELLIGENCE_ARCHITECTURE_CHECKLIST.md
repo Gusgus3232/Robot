@@ -108,12 +108,16 @@ Changes made on `step1-hardware-truth`:
 - [x] Camera `connected` now requires both an open transport and a fresh frame; transport state and frame freshness are reported separately.
 - [x] Scene inventory and visual query already reject detector snapshots older than 1.5 seconds; this remains an explicit stale-observation failure.
 - [x] Removed the old goal-specific regex navigation fast path and delayed planner-bypass navigation fallback from `AutonomousTaskRunner`. Generic planner decisions remain responsible for choosing registered actions.
+- [x] Retired `New Bot/main.py`, the separate direct-drive runtime that bypassed the active `MotionController` ownership path.
+- [x] Retired `New Bot/direct_motor_test.py`, which issued full-output movement commands outside the shared controller.
+- [x] Retired `New Bot/agent_test.py`, whose simulated `get_robot_status` tool was another source of stale status semantics.
+- [x] Removed the tracked `New Bot/.venv` tree (967 files) and added a root `.gitignore` for local environments and generated Python artifacts.
 - [x] Added hardware-truth and camera transport regression tests.
 
 Still outstanding:
 
-- [ ] Audit every remaining runtime entry point, planner prompt, tool registry and legacy script for duplicate or contradictory hardware descriptions.
-- [ ] Decide which tracked legacy artifacts should be retired. The repository currently includes a committed `New Bot/.venv`; it is environment state, not application source, and should be removed from version control in a separately reviewed cleanup.
+- [ ] Audit every remaining runtime entry point, planner prompt, tool registry and legacy script for duplicate or contradictory hardware descriptions. In particular, `ToolRouter` still contains deterministic parsing for explicit perception/motion and broad physical-goal handoff; these are not yet reconciled with the intended general decision architecture.
+- [x] Remove the committed Python virtual environment from version control and prevent it from being re-added with `.gitignore`.
 - [ ] Verify that the body inventory and executable tool registry cannot drift in a way that makes a tool imply unregistered hardware.
 - [ ] Verify the actual drive connection transitions at runtime; a cached connection property is not a substitute for end-to-end physical testing.
 - [ ] Physically interrupt and restore the camera stream; confirm recovery, fresh timestamps, stale detection rejection, and honest user-facing status.
@@ -126,7 +130,8 @@ No physical robot behavior has been verified by these code changes or software-o
 ## Current verification record
 
 - Historical baseline: the earlier implementation passed 32 software tests, but those tests did not exercise the normal conversational hardware-question path. That result is not sufficient for Step 1 acceptance.
-- New branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46320892184 (covers the added hardware-truth tests and the removal of the task-specific navigation bypass; inspect the latest branch commit's CI separately).
+- Hardware-truth branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46320900406 — successful on code commit `32f0bc009c8dd5701b00db08d898e63951d93a74`, including the added hardware-truth tests.
+- A further cleanup removed the legacy entry point, unsafe direct motor test, simulated status test, and tracked virtual environment. The latest camera-backend compatibility change is awaiting its own CI run.
 - Added `New Bot/hardware_truth_test.py`; CI installs `bleak`, `numpy`, and `opencv-python-headless` and runs it with the existing Step 1 suites.
 - Physical camera recovery, BLE transitions, and natural-language hardware grounding have not yet been tested on the user's robot.
 - The capability registry remains metadata-only; it does not independently detect arbitrary attached hardware. Hardware must be explicitly registered from a real runtime interface, otherwise it remains unknown.
@@ -147,6 +152,7 @@ Step 1 is reopened. These criteria are not yet accepted:
 8. [ ] Legacy registries, prompts, entry points and scripts have been audited and contradictory paths retired or reconciled.
 9. [ ] Automated tests pass on the latest branch head.
 10. [ ] Supervised physical tests confirm the software reports match observed hardware behavior.
+11. [ ] Remaining deterministic router parsers have been reviewed and either justified as low-level command syntax or retired; they must not become task-specific goal handlers.
 
 **Exit rule:** Do not start Step 2 until the hardware-truth path, legacy audit, automated tests and physical checks have been reviewed and the user explicitly accepts Step 1.
 
