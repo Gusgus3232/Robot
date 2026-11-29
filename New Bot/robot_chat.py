@@ -208,7 +208,8 @@ def build_robot():
         autonomy = AutonomousTaskRunner(
             provider=provider,
             registry=registry,
-            perception=runtime
+            perception=runtime,
+            body_capabilities=capabilities,
         )
         autonomy.register_tools(registry)
 
