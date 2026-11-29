@@ -61,6 +61,30 @@ class CapabilityModelTests(unittest.TestCase):
                 maximum=1,
             )
 
+    def test_input_default_is_validated_and_serialized(self):
+        item = CapabilityInput(
+            name="speed",
+            value_type="number",
+            description="Normalized speed.",
+            minimum=0.0,
+            maximum=1.0,
+            default=0.4,
+            has_default=True,
+        )
+        self.assertEqual(item.to_dict()["default"], 0.4)
+
+    def test_input_default_outside_declared_range_is_rejected(self):
+        with self.assertRaises(ValueError):
+            CapabilityInput(
+                name="speed",
+                value_type="number",
+                description="Normalized speed.",
+                minimum=0.0,
+                maximum=1.0,
+                default=1.2,
+                has_default=True,
+            )
+
     def test_exclusive_minimum_is_preserved_in_catalog(self):
         item = CapabilityInput(
             name="duration",
