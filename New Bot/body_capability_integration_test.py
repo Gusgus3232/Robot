@@ -13,7 +13,8 @@ from robot.tools.registry import ToolRegistry
 
 
 class FakePerceptionRuntime:
-    def __init__(self, running=True, frame_age=0.02, detection_age=0.04, ready=True):
+    def __init__(self, connected=True, running=True, frame_age=0.02, detection_age=0.04, ready=True):
+        self.connected = connected
         self.running = running
         self.frame_age = frame_age
         self.detection_age = detection_age
@@ -21,6 +22,7 @@ class FakePerceptionRuntime:
 
     def get_status(self):
         return {
+            "connected": self.connected,
             "running": self.running,
             "has_frame": self.frame_age is not None,
             "frame_age_seconds": self.frame_age,
@@ -111,6 +113,18 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         self.assertEqual(
             catalog["vision.query_objects"]["availability"]["state"],
             "available",
+        )
+
+    def test_disconnected_camera_marks_visual_sensing_unavailable(self):
+        self.runtime.connected = False
+        catalog = self._by_id()
+        self.assertEqual(
+            catalog["vision.query_objects"]["availability"]["state"],
+            "unavailable",
+        )
+        self.assertIn(
+            "disconnected",
+            catalog["vision.query_objects"]["availability"]["reason"],
         )
 
     def test_stale_camera_marks_visual_sensing_unavailable(self):
