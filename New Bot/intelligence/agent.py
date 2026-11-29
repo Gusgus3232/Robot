@@ -6,11 +6,14 @@ from intelligence.tool_router import ToolRouter
 
 
 class RobotAgent:
-    def __init__(self, provider, tool_registry, max_tool_rounds=4, max_tool_calls=5):
+    def __init__(self, provider, tool_registry, max_tool_rounds=4, max_tool_calls=5, body_capabilities=None):
         self.provider = provider
         self.tools = tool_registry
         self.max_tool_rounds = max_tool_rounds
         self.max_tool_calls = max_tool_calls
+        # Read-only body model for future decision planning. It is deliberately
+        # separate from the LLM function/tool registry and cannot execute actions.
+        self.body_capabilities = body_capabilities
         self.router = ToolRouter(provider, tool_registry)
         self.last_perception = None
         self.messages = [{
@@ -41,6 +44,12 @@ class RobotAgent:
                 "in actual tool results and sensor observations. If uncertain, say so."
             )
         }]
+
+    def get_body_capability_catalog(self):
+        """Return the current machine-readable description of the robot body."""
+        if self.body_capabilities is None:
+            return {"schema_version": 1, "capabilities": []}
+        return self.body_capabilities.snapshot()
 
     def reset_conversation(self):
         self.messages = [self.messages[0]]
