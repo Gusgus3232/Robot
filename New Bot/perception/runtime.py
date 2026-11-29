@@ -97,21 +97,51 @@ class PerceptionRuntime:
         print("[Perception] YOLOE + ByteTrack is the sole object detection and tracking system.")
 
     def _capture_loop(self):
+        """Capture frames and recover the stream without treating stale frames as live."""
+        retry_delay = 1.0
         while not self._stop_event.is_set():
             try:
                 observation = self.camera.read()
                 if observation is None or observation.image is None:
-                    time.sleep(0.01)
+                    self._connected = False
+                    self._error = self.camera.last_error or "Camera returned no frame."
+                    self.camera.disconnect()
+                    if self._stop_event.wait(retry_delay):
+                        break
+                    try:
+                        self.camera.connect()
+                        self._connected = True
+                        self._error = None
+                        retry_delay = 1.0
+                    except Exception as reconnect_error:
+                        self._error = str(reconnect_error)
+                        print(f"[Perception] Camera reconnect failed: {reconnect_error}")
+                        retry_delay = min(15.0, retry_delay * 2.0)
                     continue
 
                 with self._frame_lock:
                     self._frame = observation.image
                     self._frame_timestamp = observation.timestamp
+                self._connected = True
+                self._error = None
+                retry_delay = 1.0
 
             except Exception as error:
+                self._connected = False
                 self._error = str(error)
                 print(f"[Perception] Camera error: {error}")
-                break
+                self.camera.disconnect()
+                if self._stop_event.wait(retry_delay):
+                    break
+                try:
+                    self.camera.connect()
+                    self._connected = True
+                    self._error = None
+                    retry_delay = 1.0
+                except Exception as reconnect_error:
+                    self._error = str(reconnect_error)
+                    print(f"[Perception] Camera reconnect failed: {reconnect_error}")
+                    retry_delay = min(15.0, retry_delay * 2.0)
 
         self._running = False
         self._connected = False
@@ -258,16 +288,24 @@ class PerceptionRuntime:
 
     def get_status(self):
         with self._frame_lock:
+            has_frame = self._frame is not None
             age = None
             if self._frame_timestamp:
-                age = time.monotonic() - self._frame_timestamp
+                age = max(0.0, time.monotonic() - self._frame_timestamp)
 
+        # Transport-open is not equivalent to a live camera. A stream that has
+        # stopped producing frames is reported disconnected/stale to consumers.
+        frame_fresh = age is not None and age <= 1.5
+        transport_connected = self._connected and self.camera.is_connected()
+        connected = bool(transport_connected and frame_fresh)
         return {
-            "connected": self._connected,
+            "connected": connected,
+            "transport_connected": transport_connected,
+            "frame_fresh": frame_fresh,
             "running": self._running,
-            "has_frame": self._frame is not None,
+            "has_frame": has_frame,
             "frame_age_seconds": age,
-            "error": self._error,
+            "error": self._error or self.camera.last_error,
             "fast_model_loaded": self._fast_perception is not None,
             "fast_model_name": (
                 getattr(self._fast_perception, "MODEL_NAME", None)
