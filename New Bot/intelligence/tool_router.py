@@ -22,7 +22,8 @@ class ToolRouter:
             r"move\s+to|navigate\s+to|head\s+to|approach|reach|push|nudge|"
             r"shove|guide|herd|avoid|evade|escape|climb|jump|step\s+over|"
             r"traverse|cross|run\s+away|stay\s+away|keep\s+away|"
-            r"place|position|align)\b",
+            r"place|put|position|align|bring|carry|pick\s+up|grab|lift|grasp|"
+            r"move\s+(?:it|the|that|this|a|an))\b",
             text
         ):
             return None
@@ -235,7 +236,7 @@ class ToolRouter:
             r"\b(?:keep\s+)?(?:following|follow|track|stay\s+with|keep\s+up\s+with)\b",
             r"\b(?:go|drive|move|navigate|head|steer|travel|roll)\s+"
             r"(?:over\s+)?(?:to|towards?|into|through|around|past|across)\b",
-            r"\b(?:approach|reach|push|nudge|shove|guide|herd|clear|sweep|"
+            r"\b(?:approach|reach|push|nudge|shove|guide|herd|clear|sweep|put|"
             r"avoid|evade|escape|climb|jump|traverse|cross|search\s+for|"
             r"look\s+for|find|locate|bring|place|position|align)\b",
             r"\b(?:run|move|stay|keep|get)\s+away\s+from\b",
