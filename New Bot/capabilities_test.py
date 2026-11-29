@@ -6,6 +6,7 @@ from robot.core.capabilities import (
     CapabilityDescriptor,
     CapabilityFeedback,
     CapabilityInput,
+    CapabilityOutput,
     CapabilityRegistry,
 )
 
@@ -36,6 +37,9 @@ def make_descriptor(identifier="locomotion.test"):
                 minimum=-1.0,
                 maximum=1.0,
             ),
+        ),
+        outputs=(
+            CapabilityOutput("accepted", "boolean", "Whether the controller accepted the request."),
         ),
         preconditions=("The controller is connected.",),
         constraints=("The command is limited to the normalized range.",),
@@ -83,6 +87,26 @@ class CapabilityModelTests(unittest.TestCase):
                 description="Label.",
                 minimum=0,
             )
+
+    def test_object_array_outputs_require_item_properties(self):
+        with self.assertRaises(ValueError):
+            CapabilityOutput(
+                name="detections",
+                value_type="array",
+                description="Detected objects.",
+                item_type="object",
+            )
+
+    def test_output_schema_preserves_optional_and_nullable(self):
+        output = CapabilityOutput(
+            name="track_id",
+            value_type="integer",
+            description="Optional tracker identity.",
+            nullable=True,
+            required=False,
+        )
+        self.assertFalse(output.to_dict()["required"])
+        self.assertTrue(output.to_dict()["nullable"])
 
     def test_feedback_requires_evidence_limitations(self):
         with self.assertRaises(ValueError):
