@@ -858,8 +858,13 @@ class AutonomousTaskRunner:
                         "select a tool. A new live observation has been collected: "
                         + json.dumps(refreshed_observations, ensure_ascii=False)
                         + ". Choose one concrete perception or action tool that advances "
-                        "the original user goal now. Do not respond with readiness or "
-                        "planning narration. If the goal cannot safely be attempted, "
+                        "the original user goal now. Available exact tool names: "
+                        + ", ".join(sorted(available))
+                        + ". Use a native tool call with the exact registered name and schema. "
+                        + "Do not invent aliases or put a tool request in plain text. "
+                        + (text_action_error or "")
+                        + " Do not respond with readiness or planning narration. "
+                        + "If the goal cannot safely be attempted, "
                         "return TASK_ABORT: with the specific reason. Only return "
                         "TASK_COMPLETE: when the requested outcome is verified."
                     )
