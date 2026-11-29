@@ -1,7 +1,7 @@
 # Robot Intelligence Architecture — Implementation Checklist
 
-**Target branch:** `yoloe-perception`  
-**Status:** Step 1 implementation complete and automated tests passing; user review is pending. Steps 2–5 remain blocked.  
+**Target branch:** `step1-hardware-truth` (branched from `yoloe-perception`)  
+**Status:** Step 1 REOPENED. Hardware-truth integration and camera recovery are under correction; physical validation and legacy audit remain outstanding. Steps 2–5 are blocked.  
 **Purpose:** Replace task-specific behavior selection with a general decision-and-action architecture grounded in the robot's actual body capabilities.
 
 ## Governing principles
@@ -18,7 +18,7 @@
 
 ## Architecture work sequence
 
-- [x] **Step 1 — Create a general representation of the robot's body capabilities.** IMPLEMENTED; awaiting user review
+- [ ] **Step 1 — Create and enforce one truthful representation of the robot's body capabilities.** REOPENED; acceptance blocked
 - [ ] Step 2 — Build the structured AI decision interface using that representation.
 - [ ] Step 3 — Build the validated action executor that translates generic decisions into existing body-controller operations.
 - [ ] Step 4 — Build the observation/evaluation feedback loop so the AI can compare expected and actual outcomes and adapt.
@@ -66,7 +66,7 @@ Each capability must be representable with:
 - [x] Perception is a sensing capability; a perception result is evidence, not a physical action.
 - [x] A movement command's acknowledgement is not measured wheel motion. Camera-derived apparent size is not metric distance.
 
-## Initial body inventory (source-confirmed baseline; not an exhaustive future capability list)
+## Initial body inventory (only what the active runtime currently registers; unregistered hardware remains unknown)
 
 | Subsystem | Current implementation evidence | Representation constraints |
 |---|---|---|
@@ -92,38 +92,63 @@ Each capability must be representable with:
 - [x] Add validation that rejects incomplete, contradictory, or unsupported capability descriptions.
 - [x] Add focused unit and integration test files for descriptors, serialization, live availability, metadata-only behavior, and active-interface registration.
 - [x] Execute the new automated test files and resolve any failures.
-- [x] Confirm through test execution and source review that motor dispatch, navigation behavior, and prompt routing are unchanged.
+- [ ] Confirm through test execution and source review that all legacy routing paths are reconciled; this audit is still in progress.
+
+## Hardware-truth remediation — current branch
+
+The previous Step 1 implementation did not enforce its own inventory. A fabricated answer claimed a 90-degree camera, four independently controlled motors, LIDAR, four ultrasonic sensors, a 6-axis IMU, speaker, and LEDs. Those claims were not grounded in the active runtime. This invalidated the earlier acceptance conclusion.
+
+Changes made on `step1-hardware-truth`:
+
+- [x] Removed `get_robot_status()` and its tool registration; it returned a fixed `connected: True`.
+- [x] Removed startup log messages that declared the motor controller online without checking the live interface.
+- [x] The agent refreshes the live capability catalog in its system context on every conversation turn. It is explicitly instructed that unregistered hardware is unknown and must not be inferred.
+- [x] Added `get_body_inventory`, backed by the same `CapabilityRegistry` rather than a second manually maintained inventory.
+- [x] Camera reads now use bounded FFmpeg open/read timeouts where supported, count failed reads, and trigger reconnect attempts with exponential backoff.
+- [x] Camera `connected` now requires both an open transport and a fresh frame; transport state and frame freshness are reported separately.
+- [x] Scene inventory and visual query already reject detector snapshots older than 1.5 seconds; this remains an explicit stale-observation failure.
+- [x] Removed the old goal-specific regex navigation fast path and delayed planner-bypass navigation fallback from `AutonomousTaskRunner`. Generic planner decisions remain responsible for choosing registered actions.
+- [x] Added hardware-truth and camera transport regression tests.
+
+Still outstanding:
+
+- [ ] Audit every remaining runtime entry point, planner prompt, tool registry and legacy script for duplicate or contradictory hardware descriptions.
+- [ ] Decide which tracked legacy artifacts should be retired. The repository currently includes a committed `New Bot/.venv`; it is environment state, not application source, and should be removed from version control in a separately reviewed cleanup.
+- [ ] Verify that the body inventory and executable tool registry cannot drift in a way that makes a tool imply unregistered hardware.
+- [ ] Verify the actual drive connection transitions at runtime; a cached connection property is not a substitute for end-to-end physical testing.
+- [ ] Physically interrupt and restore the camera stream; confirm recovery, fresh timestamps, stale detection rejection, and honest user-facing status.
+- [ ] Test an ordinary hardware question against the running Ollama model and confirm it does not invent unregistered peripherals.
+- [ ] Run the full test suite after the latest commit and inspect CI results.
+- [ ] Review the diff before merging this branch.
+
+No physical robot behavior has been verified by these code changes or software-only tests. No 200 ms watchdog was added.
 
 ## Current verification record
 
-- Source changes are limited to capability metadata, live read-only status reporting, runtime registration, and tests. Drive availability reads a cached connection property and does not issue a BLE STATUS request.
-- The existing movement controller operations and navigation algorithms were not intentionally changed.
-- No task-specific goal parser, new navigation shortcut, motor dispatch path, or 200 ms watchdog was added.
-- GitHub Actions ran all Step 1 tests successfully: **32 tests passed in 0.013 seconds**.
-- Successful run: https://github.com/Gusgus3232/Robot/actions/runs/46318541704
-- The workflow is defined at `.github/workflows/step1-body-capabilities.yml` and runs the focused tests on branch updates.
-- Run from the `New Bot` directory:
-  - `python capabilities_test.py`
-  - `python body_capability_integration_test.py`
-  - `python voice_input_status_test.py`
-  - Or run all three together: `python -m unittest capabilities_test body_capability_integration_test voice_input_status_test`
+- Historical baseline: the earlier implementation passed 32 software tests, but those tests did not exercise the normal conversational hardware-question path. That result is not sufficient for Step 1 acceptance.
+- New branch CI run: https://github.com/Gusgus3232/Robot/actions/runs/46320892184 (covers the added hardware-truth tests and the removal of the task-specific navigation bypass; inspect the latest branch commit's CI separately).
+- Added `New Bot/hardware_truth_test.py`; CI installs `bleak`, `numpy`, and `opencv-python-headless` and runs it with the existing Step 1 suites.
+- Physical camera recovery, BLE transitions, and natural-language hardware grounding have not yet been tested on the user's robot.
+- The capability registry remains metadata-only; it does not independently detect arbitrary attached hardware. Hardware must be explicitly registered from a real runtime interface, otherwise it remains unknown.
+- No 200 ms watchdog has been added.
+- Do not treat a passing CI run as proof of physical connectivity, camera recovery, or model compliance.
 
 ## Step 1 acceptance criteria
 
-Step 1 implementation criteria are satisfied by the source review and passing automated tests:
+Step 1 is reopened. These criteria are not yet accepted:
 
-1. [x] The active robot runtime can produce a deterministic body-capability catalog from its real registered interfaces.
-2. [x] The catalog describes low-level sensing and actuation affordances, not task-specific behaviors.
-3. [x] Each capability includes inputs, outputs, preconditions, constraints, possible effects, feedback, and evidence limitations.
-4. [x] Availability is truthful and can distinguish available, unavailable, and unknown.
-5. [x] The current robot is not falsely advertised as having arm/gripper manipulation or physical-motion feedback it does not possess.
-6. [x] Capability metadata is validated and the automated test suite passes.
-7. [x] Existing robot movement/perception execution paths are unchanged; the catalog uses metadata and read-only status checks only.
-8. [x] No new regex/task-specific behavior handlers are introduced.
-9. [x] No 200 ms watchdog is introduced.
-10. [x] Physical behavior is not claimed to be verified by software-only tests.
+1. [ ] One authoritative inventory is generated from the active runtime and is the sole source of hardware claims.
+2. [ ] Ordinary hardware questions are grounded in that inventory, including when tool routing fails.
+3. [ ] Hardware absent from the inventory is reported as unknown/not registered.
+4. [ ] Disconnected or stale sensors are not described as available.
+5. [ ] No fallback path or stale prompt can invent hardware capabilities.
+6. [ ] Drive connection state reflects the live active interface.
+7. [ ] Camera stream recovery is demonstrated; frame and detector freshness recover correctly after interruption.
+8. [ ] Legacy registries, prompts, entry points and scripts have been audited and contradictory paths retired or reconciled.
+9. [ ] Automated tests pass on the latest branch head.
+10. [ ] Supervised physical tests confirm the software reports match observed hardware behavior.
 
-**Exit rule:** Do not start Step 2 until the user has reviewed the Step 1 implementation and its tests, and explicitly agrees that Step 1 is accepted. Step 1 is implemented; acceptance remains pending user review.
+**Exit rule:** Do not start Step 2 until the hardware-truth path, legacy audit, automated tests and physical checks have been reviewed and the user explicitly accepts Step 1.
 
 ---
 
