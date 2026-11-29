@@ -200,9 +200,13 @@ def register_perception_tools(registry, runtime):
         name="inspect_visual_input",
         description=(
             "Search the latest YOLOE frame for objects matching a natural-language "
-            "description. Returns labels, confidence, bounding boxes, ByteTrack IDs, "
-            "normalized centers, apparent image-area ratios, and rough relative proximity. "
-            "Recognition is limited to the robot's configured everyday-object prompt vocabulary."
+            "description. Supports object names and color filters, including combined "
+            "queries such as 'yellow ball' and color-only queries such as 'yellow objects'. "
+            "Color is checked from HSV pixels inside each detected object's box or mask; "
+            "it is not a semantic color label from YOLOE. Returns labels, confidence, "
+            "bounding boxes, ByteTrack IDs, normalized centers, apparent image-area ratios, "
+            "and rough relative proximity. Recognition still requires YOLOE to detect the "
+            "object category first, and color filtering is an approximate image-color test."
         ),
         parameters={
             "type": "object",
