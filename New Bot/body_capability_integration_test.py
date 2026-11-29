@@ -2,7 +2,11 @@ import unittest
 
 from perception.tools import register_perception_tools
 from intelligence.agent import RobotAgent
-from robot.core.capabilities import CapabilityRegistry
+from robot.core.capabilities import (
+    CapabilityAvailability,
+    CapabilityRegistry,
+    SubsystemDescriptor,
+)
 from robot.hardware.drive import SimulatedDrive
 from robot.tools.movement import MovementTools
 from robot.tools.registry import ToolRegistry
@@ -44,6 +48,17 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         )
         self.movement = MovementTools(
             self.tools, self.drive, capability_registry=self.capabilities
+        )
+        self.capabilities.register_subsystem(
+            SubsystemDescriptor(
+                identifier="manipulation",
+                name="Arm and end-effector subsystem",
+                domain="manipulation",
+                description="No arm controller is integrated.",
+            ),
+            availability=CapabilityAvailability(
+                "unavailable", "No arm controller is registered."
+            ),
         )
 
     def tearDown(self):
