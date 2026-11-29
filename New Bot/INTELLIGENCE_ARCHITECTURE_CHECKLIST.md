@@ -40,31 +40,31 @@ The representation must describe the robot's actual body and available interface
 
 Each capability must be representable with:
 
-- [ ] Stable capability identifier and human-readable name.
+- [x] Stable capability identifier and human-readable name.
 - [x] Capability kind/category (for example: sensing, locomotion, manipulation, communication, or state feedback).
 - [x] Interaction mode distinguishing a command, a request/response query, and an asynchronous event stream.
-- [ ] What the capability does in physical/observable terms.
-- [ ] Inputs and their types, units, valid ranges, defaults, and required/optional status.
-- [ ] Preconditions and availability requirements.
-- [ ] Physical and operational constraints, including limits and whether an operation is continuous or bounded.
-- [ ] Expected effects, expressed as possible state changes rather than guaranteed outcomes.
-- [ ] Feedback/results the capability can provide.
-- [ ] What the feedback proves and what it does not prove.
-- [ ] Whether the capability is currently available, unavailable, or in an unknown state, with a reason.
-- [ ] A link to the existing implementation/controller that can perform it, without exposing raw hardware details to the reasoning model unnecessarily.
+- [x] What the capability does in physical/observable terms.
+- [x] Inputs and their types, units, valid ranges, defaults, and required/optional status.
+- [x] Preconditions and availability requirements.
+- [x] Physical and operational constraints, including limits and whether an operation is continuous or bounded.
+- [x] Expected effects, expressed as possible state changes rather than guaranteed outcomes.
+- [x] Feedback/results the capability can provide, with typed output fields.
+- [x] What the feedback proves and what it does not prove.
+- [x] Whether the capability is currently available, unavailable, or in an unknown state, with a reason.
+- [x] A link to the existing implementation/controller that can perform it, without exposing raw hardware details to the reasoning model unnecessarily.
 
 ## Representation rules
 
-- [ ] Separate *body primitives* from *composed behaviors*. A primitive describes an underlying sensor or actuator affordance. A composed behavior is a later plan made by combining primitives; it is not a body primitive.
-- [ ] Do not use natural-language goal verbs, regexes, or task names to define capability availability.
-- [ ] The model must be derived from registered hardware/sensor interfaces and explicit capability metadata, not a hand-maintained list of user tasks.
-- [ ] A capability must not be advertised if its required hardware/controller is absent or unavailable.
-- [ ] Unknown limits or feedback must be represented as unknown/unavailable, never guessed.
-- [ ] Preserve existing controller ownership and safety boundaries. This step must not create a second route to hardware.
-- [ ] Keep the representation serializable and deterministic so it can later be supplied to different reasoning models.
-- [ ] Capability metadata must not claim abilities the current robot does not have. In particular, do not advertise arm manipulation until an arm controller and hardware are actually integrated.
-- [ ] Perception is a sensing capability; a perception result is evidence, not a physical action.
-- [ ] A movement command's acknowledgement is not measured wheel motion. Camera-derived apparent size is not metric distance.
+- [x] Separate *body primitives* from *composed behaviors*. A primitive describes an underlying sensor or actuator affordance. A composed behavior is a later plan made by combining primitives; it is not a body primitive.
+- [x] Do not use natural-language goal verbs, regexes, or task names to define capability availability.
+- [x] The model is built from active registered hardware/sensor interfaces and explicit capability metadata, not a hand-maintained list of user tasks.
+- [x] A capability must not be marked available if its required hardware/controller is absent or unavailable; retain an explicit unavailable state and reason for transparency.
+- [x] Unknown limits or feedback must be represented as unknown/unavailable, never guessed.
+- [x] Preserve existing controller ownership and safety boundaries. This step must not create a second route to hardware.
+- [x] Keep the representation serializable and deterministic so it can later be supplied to different reasoning models.
+- [x] Capability metadata must not claim abilities the current robot does not have. In particular, arm manipulation is recorded as an unavailable subsystem, not an executable capability.
+- [x] Perception is a sensing capability; a perception result is evidence, not a physical action.
+- [x] A movement command's acknowledgement is not measured wheel motion. Camera-derived apparent size is not metric distance.
 
 ## Initial body inventory (source-confirmed baseline; not an exhaustive future capability list)
 
