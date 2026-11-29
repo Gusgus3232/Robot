@@ -375,6 +375,14 @@ class AutonomousTaskRunner:
             return None
         return result["result"]
 
+    def _motor_status(self):
+        if "get_motor_status" not in self.registry.list_tools():
+            return None
+        result = self.registry.execute("get_motor_status", {})
+        if not result.get("success") or not isinstance(result.get("result"), dict):
+            return None
+        return result["result"]
+
     def _safe_execute(self, name, arguments, generation, visual_observed):
         if self._cancel.is_set() or generation != self._generation:
             return {"success": False, "tool": name, "error": "Task was cancelled."}, visual_observed
@@ -558,6 +566,7 @@ class AutonomousTaskRunner:
         last_tool_name = None
         navigation_requested = False
         search_requested = False
+        movement_sequence_requested = False
         navigation_fast_path_attempted = False
         initial_observation_done = False
 
@@ -638,6 +647,55 @@ class AutonomousTaskRunner:
                 # declare success prematurely or issue competing motor commands on
                 # every planner cycle. The autonomous task remains alive throughout
                 # persistent follow/hold states and exits only on a terminal result.
+                if movement_sequence_requested:
+                    motor_status = self._motor_status()
+                    motor_state = motor_status.get("state") if motor_status else None
+                    if motor_state in {"queued", "running"}:
+                        self._set_status(
+                            state="acting",
+                            message=(
+                                "Executing the AI-selected movement sequence "
+                                f"(step {motor_status.get('current_step', 0)}"
+                                f"/{motor_status.get('total_steps', 0)})."
+                            ),
+                        )
+                        time.sleep(0.10)
+                        continue
+                    movement_sequence_requested = False
+                    if motor_state == "completed":
+                        refreshed_observations, visual_observed = self._collect_goal_observation(
+                            goal, generation, False
+                        )
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "The movement sequence has completed and the motors are "
+                                "stopped. Motor status: "
+                                + json.dumps(motor_status, ensure_ascii=False)
+                                + ". Fresh post-action observation: "
+                                + json.dumps(refreshed_observations, ensure_ascii=False)
+                                + ". Re-evaluate the original goal and select the next "
+                                "appropriate capability. Do not assume the overall goal "
+                                "is complete merely because this sequence completed."
+                            ),
+                        })
+                        self._set_status(
+                            state="thinking",
+                            message="Movement sequence completed; evaluating the result.",
+                        )
+                        continue
+                    if motor_state in {"error", "stopped"} or motor_status is None:
+                        self._stop_if_current(generation)
+                        if generation == self._generation:
+                            detail = (
+                                motor_status.get("last_error") if motor_status else None
+                            ) or f"Motor sequence ended in state {motor_state or 'unavailable'}."
+                            self._set_status(
+                                state="aborted",
+                                message=f"Movement sequence did not complete: {detail}",
+                            )
+                        break
+
                 if navigation_requested:
                     navigation_status = self._navigation_status()
                     if navigation_status is None:
@@ -980,8 +1038,13 @@ class AutonomousTaskRunner:
                             name, arguments, generation, visual_observed
                         )
                     last_tool_name = name
-                    if name == "drive_toward_target" and self._tool_succeeded(result):
+                    if name == "execute_movement_sequence" and self._tool_succeeded(result):
+                        movement_sequence_requested = True
+                        navigation_requested = False
+                        search_requested = False
+                    elif name == "drive_toward_target" and self._tool_succeeded(result):
                         navigation_requested = True
+                        movement_sequence_requested = False
                         search_requested = False
                         # Navigation may move continuously after its start result;
                         # the pre-navigation observation is no longer current.
