@@ -654,14 +654,29 @@ class AutonomousTaskRunner:
                         continue
 
                     if navigation_state in {"arrived", "completed"}:
+                        # Navigation completion is completion of one capability
+                        # step, not proof that the user's overall goal is complete.
+                        # Return the terminal result to the planner so compound
+                        # goals can continue with their next required action.
+                        navigation_requested = False
+                        search_requested = False
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "The visual-navigation subtask has reached its terminal "
+                                "approach state. The robot is stopped. Result: "
+                                + json.dumps(navigation_status, ensure_ascii=False)
+                                + ". This does not by itself complete the original user "
+                                "goal. Re-evaluate the original goal and choose the next "
+                                "appropriate available capability. Obtain a fresh visual "
+                                "observation if needed before any further movement."
+                            ),
+                        })
                         self._set_status(
-                            state="completed",
-                            message=(
-                                navigation_status.get("message")
-                                or "Visual navigation completed successfully."
-                            )
+                            state="thinking",
+                            message="Navigation step completed; planner choosing the next step."
                         )
-                        break
+                        continue
 
                     if navigation_state in {
                         "target_not_found", "target_lost", "error",
