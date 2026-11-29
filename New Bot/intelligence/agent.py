@@ -48,19 +48,86 @@ class RobotAgent:
         })
         return response_text
 
-    @staticmethod
-    def _perception_response(result):
+    def _perception_response(self, user_text, tool_name, result):
         if not result.get("success"):
             return "I couldn't inspect the camera: " + str(result.get("error", "unknown error"))
+
         payload = result.get("result")
         if isinstance(payload, str):
-            return payload
+            observation = payload
+        else:
+            observation = json.dumps(payload, ensure_ascii=False)
+
+        # The detector output is structured evidence, not a user-facing
+        # description. Ask the conversational model to turn that evidence into
+        # a concise, natural answer while explicitly prohibiting visual claims
+        # that the detector did not establish.
+        try:
+            response = self.provider.chat([
+                {
+                    "role": "system",
+                    "content": (
+                        "You describe what the robot's camera can currently recognize. "
+                        "Turn the supplied perception result into a short, natural, "
+                        "conversational description that directly answers the user's "
+                        "request. Treat the detector result as the complete evidence "
+                        "available to you: do not invent colors, materials, actions, "
+                        "relationships, scene details, or objects that are not present. "
+                        "Do not expose JSON, confidence scores, bounding-box coordinates, "
+                        "track IDs, timestamps, model names, or implementation details. "
+                        "Use ordinary singular/plural wording. If only object labels and "
+                        "counts are available, describe only those recognized objects "
+                        "and counts. If no objects were recognized, say that plainly. "
+                        "Do not claim this is a complete description of everything in "
+                        "the camera image."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"User asked: {user_text}\n"
+                        f"Perception tool: {tool_name}\n"
+                        f"Detector observation (JSON evidence): {observation}\n\n"
+                        "Give the user the concise visual summary, not a report of the "
+                        "detector output."
+                    )
+                }
+            ])
+            summary = str(response.get("content", "")).strip()
+            if summary:
+                return summary
+        except Exception as error:
+            print(f"[Agent] Visual summarization unavailable; using grounded fallback: {error}")
+
+        # Keep camera inspection useful if the language model is unavailable.
         if isinstance(payload, dict):
+            objects = payload.get("objects") or payload.get("detections")
+            if isinstance(objects, list):
+                counts = {}
+                for obj in objects:
+                    if isinstance(obj, dict):
+                        label = str(obj.get("label", "object")).strip()
+                        if label:
+                            counts[label] = counts.get(label, 0) + 1
+                if not counts:
+                    return "I don't see any recognized objects in the current camera view."
+                descriptions = []
+                for label, count in sorted(counts.items()):
+                    if count == 1:
+                        descriptions.append(f"a {label}")
+                    else:
+                        plural = label if label.endswith("s") else label + "s"
+                        descriptions.append(f"{count} {plural}")
+                if len(descriptions) == 1:
+                    return f"I can see {descriptions[0]}."
+                if len(descriptions) == 2:
+                    return f"I can see {descriptions[0]} and {descriptions[1]}."
+                return "I can see " + ", ".join(descriptions[:-1]) + f", and {descriptions[-1]}."
             for key in ("description", "answer", "summary", "text", "message"):
                 value = payload.get(key)
                 if isinstance(value, str) and value.strip():
                     return value.strip()
-        return json.dumps(payload, ensure_ascii=False)
+        return "I couldn't produce a clear description of the current camera view."
 
     def run(self, user_text):
         # Clear visual questions bypass the LLM router entirely. This keeps
@@ -73,7 +140,7 @@ class RobotAgent:
             print(f"[Agent] Executing deterministic perception: {tool_name}")
             result = self.tools.execute(tool_name, arguments)
             print(f"[Agent] Tool result: {result}")
-            message = self._perception_response(result)
+            message = self._perception_response(user_text, tool_name, result)
             return self._record_tool_result(user_text, result, message)
 
         # Hand clear visual goals to the autonomous planner. This only starts
