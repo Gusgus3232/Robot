@@ -539,7 +539,7 @@ class AutonomousTaskRunner:
                         time.sleep(0.15)
                         continue
 
-                    if navigation_state == "target_found" and search_requested:
+                    if navigation_state in {"target_found", "target_not_found"} and search_requested:
                         search_requested = False
                         navigation_requested = False
                         messages.append({
@@ -547,8 +547,11 @@ class AutonomousTaskRunner:
                             "content": (
                                 "The search_for_target action finished. Search result: "
                                 + json.dumps(navigation_status, ensure_ascii=False)
-                                + ". The robot is stopped. Use this observation to decide "
-                                "the next step toward the user's original goal."
+                                + ". The robot is stopped. If the target was found, use "
+                                "the returned detection to choose the next action. If it "
+                                "was not found, inspect the current scene/available labels "
+                                "or explain that it could not be located; do not repeat "
+                                "the same search indefinitely."
                             ),
                         })
                         self._set_status(
