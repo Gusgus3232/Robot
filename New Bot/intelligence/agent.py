@@ -267,7 +267,22 @@ class RobotAgent:
         # the complete user goal and chooses its own perception/action toolbox.
         if self.router.is_physical_action_request(user_text):
             if "start_autonomous_task" in self.tools.list_tools():
-                arguments = {"goal": user_text.strip()}
+                # Preserve recent dialogue so follow-up goals such as "push it"
+                # retain the object/reference established in earlier turns.
+                recent_messages = [
+                    message for message in self.messages[1:]
+                    if message.get("role") in ("user", "assistant")
+                ][-8:]
+                context_lines = []
+                for message in recent_messages:
+                    content = message.get("content", "")
+                    if isinstance(content, str) and content.strip():
+                        speaker = "User" if message.get("role") == "user" else "Robot"
+                        context_lines.append(f"{speaker}: {content.strip()}")
+                arguments = {
+                    "goal": user_text.strip(),
+                    "conversation_context": "\\n".join(context_lines),
+                }
                 print(f"[Agent] Handing physical goal to AI planner: {arguments}")
                 result = self.tools.execute("start_autonomous_task", arguments)
                 print(f"[Agent] Tool result: {result}")
