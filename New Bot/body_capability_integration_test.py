@@ -1,6 +1,7 @@
 import unittest
 
 from perception.tools import register_perception_tools
+from intelligence.agent import RobotAgent
 from robot.core.capabilities import CapabilityRegistry
 from robot.hardware.drive import SimulatedDrive
 from robot.tools.movement import MovementTools
@@ -72,6 +73,19 @@ class ActiveBodyCapabilityIntegrationTests(unittest.TestCase):
         subsystems = self.capabilities.snapshot()["subsystems"]
         manipulation = next(item for item in subsystems if item["id"] == "manipulation")
         self.assertEqual(manipulation["availability"]["state"], "unavailable")
+
+    def test_agent_exposes_current_body_catalog_without_tool_dispatch(self):
+        agent = RobotAgent(
+            provider=object(),
+            tool_registry=self.tools,
+            body_capabilities=self.capabilities,
+        )
+        catalog = agent.get_body_capability_catalog()
+        self.assertIn("locomotion.differential_drive", {
+            item["id"] for item in catalog["capabilities"]
+        })
+        self.assertEqual(self.drive.linear, 0.0)
+        self.assertEqual(self.drive.angular, 0.0)
 
     def test_live_availability_comes_from_active_interfaces(self):
         catalog = self._by_id()
