@@ -24,13 +24,81 @@ class OllamaProvider(LLMProvider):
         return self._request(messages, tools=tools)
 
     def chat_planner(self, messages, tools=None):
-        """Use bounded generation settings for latency-sensitive action selection."""
-        return self._request(
+        """Select a registered action using Ollama constrained JSON generation.
+
+        Some local model/tool-template combinations return malformed prose instead
+        of native tool_calls. JSON-schema decoding keeps the planner's decision
+        structured while leaving the action choice with the model.
+        """
+        tool_names = [
+            item.get("function", {}).get("name")
+            for item in (tools or [])
+            if isinstance(item, dict)
+            and isinstance(item.get("function"), dict)
+            and isinstance(item["function"].get("name"), str)
+        ]
+        response_schema = {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": ["act", "complete", "abort"],
+                },
+                "tool": {
+                    "type": "string",
+                    "enum": [""] + tool_names,
+                },
+                "arguments": {"type": "object"},
+                "message": {"type": "string"},
+            },
+            "required": ["status", "tool", "arguments", "message"],
+            "additionalProperties": False,
+        }
+        response = self._request(
             messages,
-            tools=tools,
+            response_format=response_schema,
             num_predict=256,
             timeout=90,
         )
+        try:
+            decision = json.loads(response.get("content") or "")
+        except (TypeError, json.JSONDecodeError):
+            return response
+
+        if not isinstance(decision, dict):
+            return response
+
+        status = decision.get("status")
+        tool_name = decision.get("tool")
+        arguments = decision.get("arguments")
+        message = decision.get("message", "")
+
+        if status == "act":
+            if tool_name not in tool_names or not isinstance(arguments, dict):
+                return response
+            tool_call = {
+                "type": "function",
+                "function": {
+                    "name": tool_name,
+                    "arguments": arguments,
+                },
+            }
+            response["tool_calls"] = [tool_call]
+            response["raw"] = {
+                **(response.get("raw") or {}),
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [tool_call],
+                },
+            }
+            return response
+
+        if status == "complete":
+            response["content"] = "TASK_COMPLETE: " + str(message).strip()
+        elif status == "abort":
+            response["content"] = "TASK_ABORT: " + str(message).strip()
+        return response
 
     def chat_json(self, messages):
         return self._request(messages, response_format="json")
