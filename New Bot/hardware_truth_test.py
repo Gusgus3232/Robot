@@ -39,7 +39,7 @@ class HardwareTruthTests(unittest.TestCase):
         agent = RobotAgent(object(), ToolRegistry(), body_capabilities=capabilities)
         agent._refresh_body_inventory_context()
         prompt = agent.messages[0]["content"]
-        self.assertIn("LIVE BODY INVENTORY (compact; authoritative)", prompt)
+        self.assertIn("AUTHORITATIVE LIVE BODY INVENTORY (JSON)", prompt)
         self.assertIn('"capabilities": []', prompt)
         self.assertIn("Unlisted hardware is unknown/not registered", prompt)
         self.assertNotIn("The robot has physical motors and a live camera", prompt)
@@ -50,7 +50,7 @@ class HardwareTruthTests(unittest.TestCase):
             object(), ToolRegistry(), object(), body_capabilities=capabilities
         )
         prompt = runner._planner_system_prompt("planner base prompt")
-        self.assertIn("AUTHORITATIVE LIVE BODY INVENTORY", prompt)
+        self.assertIn("LIVE BODY INVENTORY (compact; authoritative)", prompt)
         self.assertIn("Unlisted hardware is unknown/not registered", prompt)
         self.assertIn("motor count/layout", prompt)
 
