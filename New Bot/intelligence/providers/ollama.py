@@ -23,10 +23,26 @@ class OllamaProvider(LLMProvider):
     def chat(self, messages, tools=None):
         return self._request(messages, tools=tools)
 
+    def chat_planner(self, messages, tools=None):
+        """Use bounded generation settings for latency-sensitive action selection."""
+        return self._request(
+            messages,
+            tools=tools,
+            num_predict=256,
+            timeout=90,
+        )
+
     def chat_json(self, messages):
         return self._request(messages, response_format="json")
 
-    def _request(self, messages, tools=None, response_format=None):
+    def _request(
+        self,
+        messages,
+        tools=None,
+        response_format=None,
+        num_predict=None,
+        timeout=300,
+    ):
 
         payload = {
             "model": self.model,
@@ -38,6 +54,9 @@ class OllamaProvider(LLMProvider):
                 "num_ctx": self.context_length
             }
         }
+
+        if num_predict is not None:
+            payload["options"]["num_predict"] = num_predict
 
         if tools:
             payload["tools"] = tools
@@ -55,7 +74,7 @@ class OllamaProvider(LLMProvider):
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=300) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 result = json.loads(
                     response.read().decode("utf-8")
                 )
