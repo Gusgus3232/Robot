@@ -457,7 +457,7 @@ class AutonomousTaskRunner:
                 break
         return observations, visual_observed
 
-    def _planner_system_prompt(self, base_prompt):
+    def _planner_system_prompt(self, base_prompt, tool_schemas=None):
         snapshot = (
             self.body_capabilities.snapshot()
             if self.body_capabilities is not None
@@ -486,7 +486,7 @@ class AutonomousTaskRunner:
                 for item in snapshot.get("capabilities", [])
             ],
         }
-        return (
+        prompt = (
             base_prompt
             + "\n\nLIVE BODY INVENTORY (compact; authoritative):\n"
             + json.dumps(inventory, ensure_ascii=False, separators=(",", ":"))
@@ -496,6 +496,19 @@ class AutonomousTaskRunner:
               "gripper, motor count/layout, or other peripherals. Do not use "
               "capabilities whose availability is unavailable or unknown."
         )
+        if tool_schemas:
+            prompt += (
+                "\n\nAVAILABLE ACTION TOOLS (exact names and argument schemas):\n"
+                + json.dumps(tool_schemas, ensure_ascii=False, separators=(",", ":"))
+                + "\nSelect the action from these schemas. The response is "
+                  "constrained JSON with keys status, tool, arguments, message. "
+                  "For an action use status=act, the exact tool name, and valid "
+                  "arguments. For a verified terminal result use status=complete; "
+                  "if impossible or unsafe use status=abort. For terminal results "
+                  "set tool to an empty string and arguments to {}. Do not output "
+                  "prose outside this JSON object."
+            )
+        return prompt
 
     def _run(self, goal, generation, conversation_context=""):
         base_system_prompt = (
@@ -513,8 +526,8 @@ class AutonomousTaskRunner:
             "fresh evidence. Do not infer unregistered hardware. If the goal is "
             "verified, return TASK_COMPLETE: and the result. If it cannot be "
             "attempted safely with these tools, return TASK_ABORT: and why. "
-            "Otherwise invoke exactly one supplied tool natively; do not narrate "
-            "a plan instead of calling it."
+            "Otherwise choose one supplied action and return the required structured "
+            "JSON decision; do not narrate a plan instead of acting."
         )
         messages = [
             {"role": "system", "content": self._planner_system_prompt(base_system_prompt)},
@@ -548,7 +561,7 @@ class AutonomousTaskRunner:
             while self._active.is_set() and not self._cancel.is_set() and generation == self._generation:
                 # Availability providers are read-only; refresh the same canonical
                 # inventory before every planner decision so link loss is visible.
-                messages[0]["content"] = self._planner_system_prompt(base_system_prompt)
+                messages[0]["content"] = self._planner_system_prompt(base_system_prompt, schemas)
                 fresh, camera_status = self._camera_is_fresh()
                 print(f"[AUTONOMY] Camera gate: fresh={fresh}, status={camera_status}", flush=True)
                 if not fresh:
