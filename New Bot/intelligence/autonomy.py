@@ -523,11 +523,11 @@ class AutonomousTaskRunner:
             "each movement before issuing another. Use stop_robot to stop.\n"
             "Image positions and apparent size are not metric distance, contact, "
             "force, or odometry. Never claim an object was pushed or tipped without "
-            "fresh evidence. Do not infer unregistered hardware. If the goal is "
-            "verified, return TASK_COMPLETE: and the result. If it cannot be "
-            "attempted safely with these tools, return TASK_ABORT: and why. "
-            "Otherwise choose one supplied action and return the required structured "
-            "JSON decision; do not narrate a plan instead of acting."
+            "fresh evidence. Do not infer unregistered hardware. Return a "
+            "structured JSON decision: status=act with one exact tool and its "
+            "arguments; status=complete only when the goal is verified; or "
+            "status=abort with the concrete limitation if it cannot be attempted "
+            "safely. Do not narrate a plan instead of acting."
         )
         messages = [
             {"role": "system", "content": self._planner_system_prompt(base_system_prompt)},
