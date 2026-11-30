@@ -115,22 +115,46 @@ class HardwareTruthTests(unittest.TestCase):
         self.assertNotIn('"implementation_ref"', prompt)
         self.assertNotIn("Detailed input", prompt)
 
-    def test_planner_uses_bounded_ollama_generation_without_changing_chat(self):
+    def test_planner_uses_constrained_json_and_bounded_ollama_generation(self):
         provider = OllamaProvider()
         response = unittest.mock.MagicMock()
         response.__enter__.return_value.read.return_value = (
-            b'{"message":{"content":"","tool_calls":[]}}'
+            b'{"message":{"content":"{\\"status\\":\\"act\\",'
+            b'\\"tool\\":\\"drive_toward_target\\",'
+            b'\\"arguments\\":{\\"target\\":\\"shoe\\"},'
+            b'\\"message\\":\\"Approaching the shoe\\"}",'
+            b'"tool_calls":[]}}'
         )
+        schemas = [{
+            "type": "function",
+            "function": {
+                "name": "drive_toward_target",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                    "required": ["target"],
+                },
+            },
+        }]
         with patch("urllib.request.urlopen", return_value=response) as urlopen:
-            provider.chat_planner([{"role": "user", "content": "choose"}], tools=[{"type": "function"}])
+            result = provider.chat_planner(
+                [{"role": "user", "content": "choose"}], tools=schemas
+            )
         payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
         self.assertEqual(payload["options"]["num_predict"], 256)
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
+        self.assertNotIn("tools", payload)
+        self.assertIn("drive_toward_target", payload["format"]["properties"]["tool"]["enum"])
+        self.assertEqual(
+            result["tool_calls"][0]["function"]["arguments"],
+            {"target": "shoe"},
+        )
 
         with patch("urllib.request.urlopen", return_value=response) as urlopen:
             provider.chat([{"role": "user", "content": "chat"}])
         payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
         self.assertNotIn("num_predict", payload["options"])
+        self.assertNotIn("format", payload)
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 300)
 
     def test_autonomous_planner_exposes_only_core_observe_act_tools(self):
