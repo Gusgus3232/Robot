@@ -221,7 +221,11 @@ class AutonomousTaskRunner:
                 flush=True,
             )
             try:
-                result = self.provider.chat(messages, tools=schemas)
+                planner_chat = getattr(self.provider, "chat_planner", None)
+                if callable(planner_chat):
+                    result = planner_chat(messages, tools=schemas)
+                else:
+                    result = self.provider.chat(messages, tools=schemas)
                 elapsed = time.monotonic() - started_at
                 print(
                     f"[AUTONOMY] Planner request completed in {elapsed:.1f}s "
@@ -454,47 +458,63 @@ class AutonomousTaskRunner:
         return observations, visual_observed
 
     def _planner_system_prompt(self, base_prompt):
-        inventory = (
+        snapshot = (
             self.body_capabilities.snapshot()
             if self.body_capabilities is not None
             else {"schema_version": 1, "subsystems": [], "capabilities": []}
         )
+        # The full catalog is useful to the conversational agent, but repeats
+        # extensive schemas and prose that the task planner already receives
+        # through its five registered tool definitions. Keep only the live
+        # physical inventory facts needed to ground decisions.
+        inventory = {
+            "subsystems": [
+                {
+                    "name": item.get("name"),
+                    "domain": item.get("domain"),
+                    "availability": item.get("availability", {}),
+                }
+                for item in snapshot.get("subsystems", [])
+            ],
+            "capabilities": [
+                {
+                    "name": item.get("name"),
+                    "kind": item.get("kind"),
+                    "domain": item.get("domain"),
+                    "availability": item.get("availability", {}),
+                }
+                for item in snapshot.get("capabilities", [])
+            ],
+        }
         return (
             base_prompt
-            + "\n\nAUTHORITATIVE LIVE BODY INVENTORY (JSON):\n"
-            + json.dumps(inventory, ensure_ascii=False, sort_keys=True)
-            + "\n\nOnly hardware and capabilities explicitly listed in this "
-              "inventory are established. Unlisted hardware is unknown/not "
-              "registered. Registered tools may be composed software behaviors; "
-              "tool presence alone does not prove additional physical hardware. "
-              "Never infer LIDAR, ultrasonic sensors, an IMU, speakers, LEDs, motor "
-              "count/layout, or other peripherals. Respect each live "
-              "availability state and reason. Do not use unavailable or unknown "
-              "capabilities as though they were available."
+            + "\n\nLIVE BODY INVENTORY (compact; authoritative):\n"
+            + json.dumps(inventory, ensure_ascii=False, separators=(",", ":"))
+            + "\nOnly listed hardware is established. Unlisted hardware is "
+              "unknown/not registered. Tools may be software behaviors and do "
+              "not prove extra physical hardware. Never infer sensors, arm, "
+              "gripper, motor count/layout, or other peripherals. Do not use "
+              "capabilities whose availability is unavailable or unknown."
         )
 
     def _run(self, goal, generation, conversation_context=""):
         base_system_prompt = (
-            "You control a physical wheeled robot. Achieve the user's goal using "
-            "only the supplied tools and current observations.\n"
-            "At the start, inspect the scene. Then choose ONE useful tool call. "
-            "Read its result before choosing the next call. Do not issue a chain "
-            "of actions from one observation.\n"
-            "Use drive_toward_target for a visible object you need to approach or "
-            "keep in view. Use move_robot for a short deliberate movement that "
-            "does not require target-following. After any movement, obtain a fresh "
-            "scene observation before moving again. Use stop_robot when movement "
-            "should cease.\n"
-            "The camera reports recognized objects and image-space positions; "
-            "it does not provide metric distance, contact, force, or wheel odometry. "
-            "Do not claim an object was pushed, moved, or manipulated unless fresh "
-            "evidence establishes that outcome. This robot has no registered arm "
-            "or gripper. Do not invent hardware or capabilities.\n"
-            "If the goal is verified, respond TASK_COMPLETE: followed by a concise "
-            "result. If it cannot be done with available capabilities, respond "
-            "TASK_ABORT: followed by the specific limitation. Otherwise make one "
-            "native tool call using an exact supplied tool name and schema. "
-            "Do not narrate plans instead of acting."
+            "You are the action planner for a physical wheeled robot. Use only "
+            "the live observation and supplied tools. Choose one useful action "
+            "per turn and wait for its result.\n"
+            "The initial scene observation is already supplied: do not repeat "
+            "scene inspection or inspect an already identified target without a "
+            "specific unresolved visual question. If a visible target must be "
+            "approached, use drive_toward_target with its detected label. Use "
+            "move_robot only for a short deliberate motion; observe again after "
+            "each movement before issuing another. Use stop_robot to stop.\n"
+            "Image positions and apparent size are not metric distance, contact, "
+            "force, or odometry. Never claim an object was pushed or tipped without "
+            "fresh evidence. Do not infer unregistered hardware. If the goal is "
+            "verified, return TASK_COMPLETE: and the result. If it cannot be "
+            "attempted safely with these tools, return TASK_ABORT: and why. "
+            "Otherwise invoke exactly one supplied tool natively; do not narrate "
+            "a plan instead of calling it."
         )
         messages = [
             {"role": "system", "content": self._planner_system_prompt(base_system_prompt)},
