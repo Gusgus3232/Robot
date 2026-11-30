@@ -1,8 +1,10 @@
+import json
 import unittest
 from unittest.mock import patch
 
 from intelligence.agent import RobotAgent
 from intelligence.autonomy import AutonomousTaskRunner
+from intelligence.providers.ollama import OllamaProvider
 from perception.camera import Camera
 from robot.core.capabilities import CapabilityRegistry
 from robot.tools.registry import ToolRegistry
@@ -75,6 +77,61 @@ class HardwareTruthTests(unittest.TestCase):
             "Unlisted hardware is unknown/not registered",
             provider.messages[0]["content"],
         )
+
+    def test_planner_inventory_omits_repeated_capability_schemas(self):
+        class Inventory:
+            def snapshot(self):
+                return {
+                    "schema_version": 1,
+                    "subsystems": [{
+                        "name": "Drive base",
+                        "domain": "locomotion",
+                        "description": "Detailed subsystem description",
+                        "availability": {"state": "available"},
+                    }],
+                    "capabilities": [{
+                        "name": "Differential drive",
+                        "kind": "actuator",
+                        "domain": "locomotion",
+                        "description": "Long description",
+                        "inputs": [{"name": "linear", "description": "Detailed input"}],
+                        "outputs": [{"name": "accepted", "description": "Detailed output"}],
+                        "preconditions": ["Detailed precondition"],
+                        "constraints": ["Detailed constraint"],
+                        "possible_effects": ["Detailed effect"],
+                        "feedback": [{"name": "ack", "description": "Detailed feedback"}],
+                        "implementation_ref": "drive.controller",
+                        "availability": {"state": "available"},
+                    }],
+                }
+
+        runner = AutonomousTaskRunner(
+            object(), ToolRegistry(), object(), body_capabilities=Inventory()
+        )
+        prompt = runner._planner_system_prompt("base")
+        self.assertIn('"name":"Differential drive"', prompt)
+        self.assertIn('"state":"available"', prompt)
+        self.assertNotIn('"inputs"', prompt)
+        self.assertNotIn('"implementation_ref"', prompt)
+        self.assertNotIn("Detailed input", prompt)
+
+    def test_planner_uses_bounded_ollama_generation_without_changing_chat(self):
+        provider = OllamaProvider()
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = (
+            b'{"message":{"content":"","tool_calls":[]}}'
+        )
+        with patch("urllib.request.urlopen", return_value=response) as urlopen:
+            provider.chat_planner([{"role": "user", "content": "choose"}], tools=[{"type": "function"}])
+        payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(payload["options"]["num_predict"], 256)
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
+
+        with patch("urllib.request.urlopen", return_value=response) as urlopen:
+            provider.chat([{"role": "user", "content": "chat"}])
+        payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+        self.assertNotIn("num_predict", payload["options"])
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 300)
 
     def test_autonomous_planner_exposes_only_core_observe_act_tools(self):
         runner = AutonomousTaskRunner(object(), ToolRegistry(), object())
